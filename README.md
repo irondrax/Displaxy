@@ -82,8 +82,9 @@ cd installer && makensis -DVERSION=0.1.0 displaxy.nsi
 
 Ergebnis: `target/Displaxy-Setup-0.1.0.exe`. Icon und Installer-Bild erzeugt `tools/make_icon.py`.
 
-GitHub Actions baut bei jedem Push Programm und Installer (Artefakt). Ein Tag `v<Version>` (passend zu
-`Cargo.toml`) erstellt zusätzlich ein GitHub-Release mit der Setup-Datei.
+GitHub Actions baut bei jedem Push Programm und Installer (Artefakt). Wird ein GitHub-Release
+`v<Version>` (passend zu `Cargo.toml`) veröffentlicht oder ein solches Tag gepusht, hängt der
+Workflow die Setup-Datei automatisch an das Release an.
 
 Von Linux aus (Cross-Compile):
 
