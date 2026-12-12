@@ -2,7 +2,8 @@
 ; Installiert nur für den aktuellen Benutzer, ohne Administratorrechte.
 ;
 ; Bauen (aus dem Ordner installer/):
-;   makensis -DVERSION=0.1.0 -DEXE=../target/release/Displaxy.exe displaxy.nsi
+;   makensis -DVERSION=0.1.0 displaxy.nsi          (nimmt ..\target\release\Displaxy.exe)
+;   makensis -DVERSION=0.1.0 -DEXE=<pfad> displaxy.nsi
 
 Unicode true
 ManifestDPIAware true
@@ -14,11 +15,13 @@ SetCompressor /SOLID lzma
 !ifndef VERSION
   !define VERSION "0.0.0"
 !endif
+; Absolute Pfade relativ zu diesem Skript (relative Pfade verhalten sich je nach makensis-Version unterschiedlich).
+!define ROOT "${__FILEDIR__}\.."
 !ifndef EXE
-  !define EXE "../target/release/Displaxy.exe"
+  !define EXE "${ROOT}\target\release\Displaxy.exe"
 !endif
 !ifndef OUTFILE
-  !define OUTFILE "../target/Displaxy-Setup-${VERSION}.exe"
+  !define OUTFILE "${ROOT}\target\Displaxy-Setup-${VERSION}.exe"
 !endif
 
 !define APP "Displaxy"
@@ -42,11 +45,11 @@ VIAddVersionKey /LANG=1031 "ProductVersion" "${VERSION}"
 VIAddVersionKey /LANG=1031 "LegalCopyright" "MIT-Lizenz"
 
 ; ─── Oberfläche ───
-!define MUI_ICON "../res/displaxy.ico"
-!define MUI_UNICON "../res/displaxy.ico"
+!define MUI_ICON "${ROOT}\res\displaxy.ico"
+!define MUI_UNICON "${ROOT}\res\displaxy.ico"
 !define MUI_ABORTWARNING
-!define MUI_WELCOMEFINISHPAGE_BITMAP "../res/installer-welcome.bmp"
-!define MUI_UNWELCOMEFINISHPAGE_BITMAP "../res/installer-welcome.bmp"
+!define MUI_WELCOMEFINISHPAGE_BITMAP "${ROOT}\res\installer-welcome.bmp"
+!define MUI_UNWELCOMEFINISHPAGE_BITMAP "${ROOT}\res\installer-welcome.bmp"
 !define MUI_WELCOMEPAGE_TEXT "Displaxy regelt die Helligkeit aller Bildschirme über ein Symbol im Infobereich der Taskleiste.$\r$\n$\r$\nDie Installation erfolgt nur für dein Benutzerkonto und benötigt keine Administratorrechte.$\r$\n$\r$\nEine laufende Displaxy-Instanz wird für die Installation automatisch beendet."
 !define MUI_FINISHPAGE_TEXT "Displaxy wurde installiert.$\r$\n$\r$\nDas Sonnen-Symbol erscheint im Infobereich der Taskleiste (ggf. unter dem Pfeil ^). Linksklick öffnet die Regler, Rechtsklick das Menü."
 !define MUI_FINISHPAGE_RUN "$INSTDIR\Displaxy.exe"

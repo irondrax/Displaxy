@@ -77,7 +77,7 @@ Die fertige Datei liegt unter `target/release/Displaxy.exe`.
 Installer (braucht [NSIS 3](https://nsis.sourceforge.io/), unter Linux Paket `nsis`):
 
 ```bash
-cd installer && makensis -DVERSION=0.1.0 -DEXE=../target/release/Displaxy.exe displaxy.nsi
+cd installer && makensis -DVERSION=0.1.0 displaxy.nsi
 ```
 
 Ergebnis: `target/Displaxy-Setup-0.1.0.exe`. Icon und Installer-Bild erzeugt `tools/make_icon.py`.

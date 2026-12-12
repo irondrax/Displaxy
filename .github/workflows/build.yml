@@ -47,7 +47,7 @@ jobs:
       - name: Installer bauen
         working-directory: installer
         # Argumente in Anführungszeichen: PowerShell würde "-DVERSION=0.1.0" sonst am Punkt trennen.
-        run: makensis "-DVERSION=${{ steps.ver.outputs.version }}" "-DEXE=../target/release/Displaxy.exe" displaxy.nsi
+        run: makensis "-DVERSION=${{ steps.ver.outputs.version }}" displaxy.nsi
 
       - name: Artefakte hochladen
         uses: actions/upload-artifact@v4
