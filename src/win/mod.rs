@@ -20,7 +20,8 @@ use util::*;
 use windows::core::{w, PCSTR, PCWSTR};
 use windows::Win32::Devices::Display::GUID_DEVINTERFACE_MONITOR;
 use windows::Win32::Foundation::{
-    GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM,
+    CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT,
+    WPARAM,
 };
 use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::System::Com::{
@@ -28,7 +29,9 @@ use windows::Win32::System::Com::{
     RPC_C_AUTHN_LEVEL_DEFAULT, RPC_C_IMP_LEVEL_IMPERSONATE,
 };
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
-use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::System::Threading::{
+    CreateMutexW, OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
+};
 use windows::Win32::UI::Shell::NIN_SELECT;
 
 /// NIN_SELECT | NINF_KEY
@@ -731,8 +734,30 @@ fn register_device_notifications(hwnd: HWND) {
     }
 }
 
+/// `--exit`: laufende Instanz sauber beenden (für Installer/Updates) und auf ihr Ende warten.
+fn exit_running_instance() {
+    unsafe {
+        let Ok(h) = FindWindowW(MAIN_CLASS, PCWSTR::null()) else {
+            return;
+        };
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        let process = OpenProcess(PROCESS_SYNCHRONIZE, false, pid).ok();
+        // WM_CLOSE → WM_DESTROY: speichert die Einstellungen und entfernt das Tray-Icon.
+        let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+        if let Some(p) = process {
+            WaitForSingleObject(p, 5000);
+            let _ = CloseHandle(p);
+        }
+    }
+}
+
 /// Einstiegspunkt.
 pub fn run() {
+    if std::env::args().any(|a| a == "--exit") {
+        exit_running_instance();
+        return;
+    }
     unsafe {
         // Nur eine Instanz: eine zweite öffnet stattdessen das Flyout der ersten.
         let _mutex = CreateMutexW(None, true, w!("Local\\Displaxy.SingleInstance"));

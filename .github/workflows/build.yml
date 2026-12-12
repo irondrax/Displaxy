@@ -2,8 +2,13 @@ name: Build
 
 on:
   push:
+    branches: ["**"]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   windows:
@@ -23,8 +28,41 @@ jobs:
       - name: Release-Build
         run: cargo build --locked --release
 
-      - name: Artefakt hochladen
+      - name: Version lesen
+        id: ver
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      - name: NSIS bereitstellen
+        shell: pwsh
+        run: |
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+            $dir = "${env:ProgramFiles(x86)}\NSIS"
+            if (-not (Test-Path "$dir\makensis.exe")) { choco install nsis -y --no-progress }
+            $dir >> $env:GITHUB_PATH
+          }
+
+      - name: Installer bauen
+        working-directory: installer
+        run: makensis -DVERSION=${{ steps.ver.outputs.version }} -DEXE=../target/release/Displaxy.exe displaxy.nsi
+
+      - name: Artefakte hochladen
         uses: actions/upload-artifact@v4
         with:
-          name: Displaxy
-          path: target/release/Displaxy.exe
+          name: Displaxy-${{ steps.ver.outputs.version }}
+          path: |
+            target/Displaxy-Setup-${{ steps.ver.outputs.version }}.exe
+            target/release/Displaxy.exe
+
+      - name: GitHub-Release erstellen
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          $tag = "${{ github.ref_name }}"
+          if ($tag -ne "v$v") { throw "Tag $tag passt nicht zur Version $v in Cargo.toml" }
+          gh release create $tag "target/Displaxy-Setup-$v.exe" --title "Displaxy $v" --notes-file installer/release-notes.md

@@ -4,6 +4,19 @@ Schlanker Helligkeitsregler für mehrere Bildschirme unter Windows 10/11 – äh
 aber als einzelne native `.exe` (~0,5 MB) ohne .NET, mit wenigen MB Arbeitsspeicher und ohne
 Polling im Leerlauf.
 
+## Installation
+
+1. Auf der [Releases-Seite](https://github.com/irondrax/Displaxy/releases/latest) die Datei
+   **`Displaxy-Setup-<Version>.exe`** herunterladen und ausführen.
+2. Meldet Windows SmartScreen „Der Computer wurde durch Windows geschützt“ (das Setup ist nicht
+   signiert): **Weitere Informationen → Trotzdem ausführen**.
+3. Installiert wird nur für dein Benutzerkonto nach `%LOCALAPPDATA%\Programs\Displaxy` – ohne
+   Administratorrechte. Wählbar: Startmenü-Eintrag (an), Desktop-Symbol (aus), Autostart (an).
+
+- **Update**: neues Setup ausführen. Eine laufende Instanz wird sauber beendet, Einstellungen bleiben.
+- **Deinstallation**: Einstellungen → Apps → Installierte Apps → Displaxy. Auf Wunsch werden auch die
+  Einstellungen (`%APPDATA%\Displaxy`) gelöscht.
+
 ## Funktionen
 
 - **Alle Bildschirme in einem Fenster**: Klick auf das Sonnen-Symbol im Infobereich öffnet die Regler.
@@ -59,8 +72,18 @@ Einstellungen liegen in `%APPDATA%\Displaxy\config.json`.
 cargo build --release
 ```
 
-Die fertige Datei liegt unter `target/release/Displaxy.exe`. Jeder Push baut sie außerdem per
-GitHub Actions (Artefakt „Displaxy“).
+Die fertige Datei liegt unter `target/release/Displaxy.exe`.
+
+Installer (braucht [NSIS 3](https://nsis.sourceforge.io/), unter Linux Paket `nsis`):
+
+```bash
+cd installer && makensis -DVERSION=0.1.0 -DEXE=../target/release/Displaxy.exe displaxy.nsi
+```
+
+Ergebnis: `target/Displaxy-Setup-0.1.0.exe`. Icon und Installer-Bild erzeugt `tools/make_icon.py`.
+
+GitHub Actions baut bei jedem Push Programm und Installer (Artefakt). Ein Tag `v<Version>` (passend zu
+`Cargo.toml`) erstellt zusätzlich ein GitHub-Release mit der Setup-Datei.
 
 Von Linux aus (Cross-Compile):
 
@@ -97,3 +120,5 @@ Displaxy.exe --demo
 | `src/win/wmi.rs` | Laptop-Bildschirm über WMI inkl. Ereignis-Listener |
 | `src/win/tray.rs` | Tray-Icon (zur Laufzeit gezeichnet) |
 | `src/win/autostart.rs` | Autostart-Eintrag in der Registry |
+| `installer/displaxy.nsi` | Installer/Uninstaller (NSIS) |
+| `tools/make_icon.py` | erzeugt `res/displaxy.ico` und `res/installer-welcome.bmp` |
