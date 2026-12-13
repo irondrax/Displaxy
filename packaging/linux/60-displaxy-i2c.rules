@@ -1,0 +1,3 @@
+# Displaxy: Zugriff auf die I²C-Busse der Grafikkarte (DDC/CI) für den angemeldeten Nutzer.
+# Nur Busse unterhalb einer Grafikkarte (PCI-Klasse 0x03…), keine anderen I²C-Geräte.
+SUBSYSTEM=="i2c-dev", KERNEL=="i2c-[0-9]*", ATTRS{class}=="0x03[0-9]*", TAG+="uaccess"

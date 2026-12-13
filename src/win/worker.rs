@@ -1,55 +1,13 @@
 //! Hintergrund-Threads für langsame Hardware-Zugriffe.
 //!
-//! Jeder Monitor bekommt einen eigenen Thread. Aufträge werden nicht eingereiht, sondern
-//! überschrieben („letzter Wert gewinnt“): Beim schnellen Ziehen eines Reglers wird so nur
-//! der jeweils neueste Wert an den Monitor geschickt, statt die langsame DDC/CI-Leitung zu stauen.
+//! Jeder Monitor bekommt einen eigenen Thread; Aufträge laufen über [`Slot`]
+//! („letzter Wert gewinnt“).
 
 use super::monitors::{PhysHandle, VCP_BRIGHTNESS, VCP_CONTRAST};
 use super::util::{Notify, WM_APP_DDC_READ};
 use crate::logic::{percent_to_raw, raw_to_percent};
-use std::sync::{Arc, Condvar, Mutex};
-
-/// Offene Aufträge eines Workers.
-#[derive(Default)]
-pub struct Pending {
-    pub brightness: Option<u32>,
-    pub contrast: Option<u32>,
-    pub read: bool,
-    pub quit: bool,
-}
-
-impl Pending {
-    fn is_empty(&self) -> bool {
-        self.brightness.is_none() && self.contrast.is_none() && !self.read && !self.quit
-    }
-}
-
-/// Gemeinsamer Auftragsplatz zwischen UI-Thread und Worker.
-#[derive(Default)]
-pub struct Slot {
-    state: Mutex<Pending>,
-    cv: Condvar,
-}
-
-impl Slot {
-    pub fn update(&self, f: impl FnOnce(&mut Pending)) {
-        let mut p = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        f(&mut p);
-        self.cv.notify_one();
-    }
-
-    /// Wartet blockierend (ohne CPU-Last) auf Aufträge und übernimmt sie.
-    pub fn wait(&self) -> Pending {
-        let mut p = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        while p.is_empty() {
-            p = self.cv.wait(p).unwrap_or_else(|e| e.into_inner());
-        }
-        let quit = p.quit;
-        let taken = std::mem::take(&mut *p);
-        p.quit = quit;
-        taken
-    }
-}
+use crate::slot::Slot;
+use std::sync::Arc;
 
 /// Gelesene Werte eines externen Monitors (Prozent).
 pub struct ReadResult {

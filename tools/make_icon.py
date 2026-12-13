@@ -6,6 +6,7 @@ Aufruf: python3 tools/make_icon.py [ausgabe.ico]
 """
 
 import math
+import os
 import struct
 import sys
 import zlib
@@ -14,6 +15,9 @@ SIZES = [16, 20, 24, 32, 40, 48, 64, 256]
 FILL = (0xFF, 0xB9, 0x00)     # Amber
 OUTLINE = (0x4A, 0x30, 0x00)  # dunkles Braun, lesbar auf hell und dunkel
 SS = 4                        # Supersampling je Achse
+
+
+LINUX_SIZES = [16, 24, 32, 48, 64, 128, 256]
 
 
 def sun_sdf(x: float, y: float) -> float:
@@ -118,6 +122,17 @@ def main() -> None:
     with open(out, "wb") as f:
         f.write(head + dirs + blobs)
     print(f"{out}: {len(SIZES)} Größen")
+    linux_icons(os.path.join(os.path.dirname(out) or ".", "linux"))
+
+
+def linux_icons(folder: str) -> None:
+    """PNG-Symbole für das hicolor-Thema (Linux-Pakete)."""
+    os.makedirs(folder, exist_ok=True)
+    for n in LINUX_SIZES:
+        path = os.path.join(folder, f"displaxy-{n}.png")
+        with open(path, "wb") as f:
+            f.write(png_entry(n, render(n)))
+    print(f"{folder}: PNG {LINUX_SIZES}")
 
 
 if __name__ == "__main__":

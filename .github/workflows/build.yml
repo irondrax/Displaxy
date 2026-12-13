@@ -59,19 +59,108 @@ jobs:
             target/Displaxy-Setup-${{ steps.ver.outputs.version }}.exe
             target/release/Displaxy.exe
 
-      - name: Setup an GitHub-Release anhängen
-        if: github.event_name == 'release' || startsWith(github.ref, 'refs/tags/v')
-        shell: pwsh
+  linux-check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: GTK4/libadwaita installieren
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev
+
+      - name: Rust-Toolchain
+        run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+
+      - name: Tests
+        run: cargo test --locked --features gui
+
+      - name: Clippy
+        run: cargo clippy --locked --features gui --all-targets -- -D warnings
+
+  rpm:
+    runs-on: ubuntu-latest
+    container: fedora:latest
+    steps:
+      - name: Werkzeuge installieren
+        run: dnf -y install git rpm-build cargo rust gtk4-devel libadwaita-devel
+
+      - uses: actions/checkout@v4
+
+      - name: Version lesen
+        id: ver
+        run: echo "version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)" >> "$GITHUB_OUTPUT"
+
+      - name: RPM bauen
+        run: |
+          git config --global --add safe.directory "$PWD"
+          v="${{ steps.ver.outputs.version }}"
+          mkdir -p ~/rpmbuild/SOURCES dist
+          git archive --format=tar.gz --prefix="displaxy-$v/" -o ~/rpmbuild/SOURCES/displaxy-$v.tar.gz HEAD
+          rpmbuild -bb --define "pkgver $v" packaging/fedora/displaxy.spec
+          cp ~/rpmbuild/RPMS/x86_64/displaxy-*.rpm dist/
+          rpm -qip dist/*.rpm
+          rpm -qlp dist/*.rpm
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: displaxy-${{ steps.ver.outputs.version }}-fedora
+          path: dist/*.rpm
+
+  arch:
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - name: Werkzeuge installieren
+        run: pacman -Syu --noconfirm --needed git rust gtk4 libadwaita
+
+      - uses: actions/checkout@v4
+
+      - name: Version lesen
+        id: ver
+        run: echo "version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)" >> "$GITHUB_OUTPUT"
+
+      - name: Paket bauen
+        run: |
+          git config --global --add safe.directory "$PWD"
+          v="${{ steps.ver.outputs.version }}"
+          useradd -m builder
+          mkdir -p /tmp/pkg dist
+          cp packaging/arch/PKGBUILD packaging/arch/displaxy.install /tmp/pkg/
+          sed -i "s/^pkgver=.*/pkgver=$v/" /tmp/pkg/PKGBUILD
+          git archive --format=tar.gz --prefix="displaxy-$v/" -o "/tmp/pkg/displaxy-$v.tar.gz" HEAD
+          chown -R builder /tmp/pkg
+          su builder -c "cd /tmp/pkg && makepkg --noconfirm"
+          cp /tmp/pkg/*.pkg.tar.zst dist/
+          bsdtar -tvf dist/*.pkg.tar.zst
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: displaxy-${{ steps.ver.outputs.version }}-arch
+          path: dist/*.pkg.tar.zst
+
+  release:
+    # Hängt Windows-Setup, .rpm und Arch-Paket an ein veröffentlichtes Release (Tag v<Version>).
+    if: github.event_name == 'release' || startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, linux-check, rpm, arch]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: An GitHub-Release anhängen
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $v = "${{ steps.ver.outputs.version }}"
-          $tag = "${{ github.ref_name }}"
-          if ($tag -ne "v$v") { throw "Tag $tag passt nicht zur Version $v in Cargo.toml" }
-          $setup = "target/Displaxy-Setup-$v.exe"
-          gh release view $tag *> $null
-          if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag $setup --clobber
-          } else {
-            gh release create $tag $setup --title "Displaxy $v" --notes-file installer/release-notes.md
-          }
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+          tag="${{ github.ref_name }}"
+          [ "$tag" = "v$v" ] || { echo "Tag $tag passt nicht zur Version $v in Cargo.toml"; exit 1; }
+          mapfile -t files < <(find artifacts -type f \( -name "Displaxy-Setup-*.exe" -o -name "*.rpm" -o -name "*.pkg.tar.zst" \))
+          printf '%s\n' "${files[@]}"
+          [ "${#files[@]}" -eq 3 ] || { echo "Erwartet 3 Dateien"; exit 1; }
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "${files[@]}" --clobber
+          else
+            gh release create "$tag" "${files[@]}" --title "Displaxy $v" --notes-file installer/release-notes.md
+          fi

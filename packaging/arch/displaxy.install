@@ -1,0 +1,8 @@
+post_install() {
+  /bin/sh /usr/share/displaxy/post-install.sh
+  echo "Displaxy: Bitte einmal ab- und wieder anmelden (Autostart und I²C-Zugriff)."
+}
+
+post_upgrade() {
+  /bin/sh /usr/share/displaxy/post-install.sh
+}

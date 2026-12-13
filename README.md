@@ -1,8 +1,11 @@
 # Displaxy
 
-Schlanker Helligkeitsregler für mehrere Bildschirme unter Windows 10/11 – ähnlich wie Monitorian,
-aber als einzelne native `.exe` (~0,5 MB) ohne .NET, mit wenigen MB Arbeitsspeicher und ohne
-Polling im Leerlauf.
+Schlanker Helligkeitsregler für mehrere Bildschirme unter **Windows 10/11** und **Linux**
+(GNOME, KDE Plasma) – ähnlich wie Monitorian, nativ, mit wenigen MB Arbeitsspeicher und ohne
+Polling im Leerlauf. Der normale Helligkeitsregler des Systems steuert gekoppelte externe
+Monitore mit.
+
+- [Windows](#installation) · [Linux](#linux)
 
 ## Installation
 
@@ -66,7 +69,92 @@ Einstellungen liegen in `%APPDATA%\Displaxy\config.json`.
 - Für externe Monitore muss **DDC/CI** im Menü des Monitors aktiviert sein. Manche Docks/Adapter
   (v. a. USB-Grafik/DisplayLink) leiten DDC/CI nicht weiter.
 
-## Bauen
+## Linux
+
+Gebaut für **Fedora Workstation (GNOME)** und **CachyOS/Arch (KDE Plasma 6)**, unter Wayland und X11.
+
+Prinzip: Der Desktop regelt das eingebaute Laptop-Display wie gewohnt (Schnelleinstellungen,
+Helligkeits-Applet, Fn-Tasten). Der kleine Hintergrunddienst `displaxyd` bemerkt jede Änderung über
+ein Kernel-Ereignis und zieht gekoppelte externe Monitore per **DDC/CI** nach – jeweils innerhalb
+ihres Min/Max-Bereichs. Ein einziger Regler steuert so alle Bildschirme, ohne Desktop-Erweiterung.
+
+### Installation
+
+Auf der [Releases-Seite](https://github.com/irondrax/Displaxy/releases/latest) das passende Paket
+herunterladen:
+
+- **Fedora**: `displaxy-<Version>-1.fc<NN>.x86_64.rpm`
+
+  ```bash
+  sudo dnf install ./displaxy-*.rpm
+  ```
+
+- **CachyOS / Arch**: `displaxy-<Version>-1-x86_64.pkg.tar.zst`
+
+  ```bash
+  sudo pacman -U ./displaxy-*.pkg.tar.zst
+  ```
+
+Danach **einmal ab- und wieder anmelden** (Autostart des Dienstes, I²C-Zugriff). Das Paket richtet ein:
+Kernelmodul `i2c-dev`, eine udev-Regel, die dem angemeldeten Nutzer die I²C-Busse der Grafikkarte
+freigibt (kein Root, keine Gruppe nötig), den Autostart von `displaxyd` und „Displaxy“ im App-Menü.
+
+### Einstellungen
+
+„Displaxy“ aus dem App-Menü öffnet das Einstellungsfenster (es läuft nur, solange es offen ist):
+
+- Helligkeit (und optional Kontrast) jedes Bildschirms; der Regler des eingebauten Displays wirkt
+  über logind genauso wie der Systemregler.
+- **An den Systemregler koppeln** – neue Monitore sind standardmäßig gekoppelt.
+- **Bereich** (Minimum/Maximum) je externem Monitor: z. B. Systemregler 50 % → Monitor mit Bereich
+  20–60 % steht auf 40 %.
+- Umbenennen, „Beim Anmelden starten“, „Monitore neu erkennen“.
+- **KDE Plasma**: Plasma 6 steuert externe Monitore selbst per DDC/CI und würde Displaxy
+  dazwischenfunken. Der Schalter „Plasma-eigene Steuerung externer Monitore abschalten“ (bzw. das
+  Banner) setzt `POWERDEVIL_NO_DDCUTIL=1` für PowerDevil und startet es neu; danach zeigt das
+  Helligkeits-Applet nur noch das eingebaute Display, und Displaxy führt die externen Monitore nach.
+  Rückgängig: Schalter wieder aus.
+
+Einstellungen liegen in `~/.config/displaxy/config.json`.
+
+### Fehlersuche
+
+```bash
+displaxyd --diagnose
+```
+
+zeigt Backlight, Anschlüsse, I²C-Busse und Zugriffsrechte sowie die DDC/CI-Antworten der Monitore.
+Häufige Ursachen: DDC/CI im Monitor-Menü aus, nach der Installation noch nicht neu angemeldet,
+USB-Grafik/DisplayLink (leitet kein DDC/CI weiter).
+
+### Ressourcen
+
+`displaxyd` ist ~0,6 MB groß, hängt nur an libc und braucht im Leerlauf rund 2,5 MB RAM bei 0 % CPU:
+Ein Thread wartet mit `poll()` auf Kernel-uevents (Backlight, Bildschirm-Hotplug), pro externem Monitor
+schläft ein DDC-Thread („letzter Wert gewinnt“).
+
+### Bauen (Linux)
+
+Benötigt Rust sowie die Entwicklerpakete von GTK 4 (≥ 4.12) und libadwaita (≥ 1.5):
+
+```bash
+cargo build --release --features gui --bin displaxyd --bin displaxy-settings
+```
+
+Ohne Hardware ausprobieren (simulierte Monitore):
+
+```bash
+target/release/displaxyd --demo
+```
+
+```bash
+target/release/displaxy-settings
+```
+
+Pakete: `packaging/fedora/displaxy.spec` (rpmbuild) und `packaging/arch/PKGBUILD` (makepkg);
+beide nutzen `packaging/linux/install-files.sh`. GitHub Actions baut sie bei jedem Push.
+
+## Bauen (Windows)
 
 ```bash
 cargo build --release
@@ -82,9 +170,9 @@ cd installer && makensis -DVERSION=0.1.0 displaxy.nsi
 
 Ergebnis: `target/Displaxy-Setup-0.1.0.exe`. Icon und Installer-Bild erzeugt `tools/make_icon.py`.
 
-GitHub Actions baut bei jedem Push Programm und Installer (Artefakt). Wird ein GitHub-Release
-`v<Version>` (passend zu `Cargo.toml`) veröffentlicht oder ein solches Tag gepusht, hängt der
-Workflow die Setup-Datei automatisch an das Release an.
+GitHub Actions baut bei jedem Push Windows-Installer, `.rpm` und Arch-Paket (Artefakte). Wird ein
+GitHub-Release `v<Version>` (passend zu `Cargo.toml`) veröffentlicht oder ein solches Tag gepusht,
+hängt der Workflow alle drei Dateien automatisch an das Release an.
 
 Von Linux aus (Cross-Compile):
 
@@ -96,7 +184,7 @@ rustup target add x86_64-pc-windows-gnu
 cargo build --release --target x86_64-pc-windows-gnu
 ```
 
-Tests der plattformunabhängigen Logik (Bereichs-Abbildung, Koppel-Gruppe, Echo-Filter, Konfiguration):
+Tests (Bereichs-Abbildung, Koppel-Gruppe, Konfiguration; unter Linux zusätzlich DDC/CI, EDID, sysfs):
 
 ```bash
 cargo test
@@ -114,6 +202,7 @@ Displaxy.exe --demo
 | --- | --- |
 | `src/logic.rs` | Bereichs-Abbildung, Koppel-Gruppe, Echo-Filter (mit Tests) |
 | `src/config.rs` | JSON-Einstellungen |
+| `src/slot.rs` | Auftragsplatz „letzter Wert gewinnt“ für Hardware-Threads |
 | `src/win/mod.rs` | App-Zustand, Hauptfenster, Tray-Menü, Ereignisse |
 | `src/win/flyout.rs` | Regler-Fenster (Zeichnen, Maus/Tastatur, Umbenennen) |
 | `src/win/monitors.rs` | Erkennung (DisplayConfig + DDC/CI-Handles) |
@@ -122,4 +211,11 @@ Displaxy.exe --demo
 | `src/win/tray.rs` | Tray-Icon (zur Laufzeit gezeichnet) |
 | `src/win/autostart.rs` | Autostart-Eintrag in der Registry |
 | `installer/displaxy.nsi` | Installer/Uninstaller (NSIS) |
-| `tools/make_icon.py` | erzeugt `res/displaxy.ico` und `res/installer-welcome.bmp` |
+| `src/linux/daemon.rs` | Linux-Dienst: Ereignisschleife, Kopplung, Socket, `--diagnose`/`--demo` |
+| `src/linux/backlight.rs`, `uevent.rs` | Panel-Helligkeit (sysfs) und Kernel-Ereignisse (Netlink) |
+| `src/linux/drm.rs`, `edid.rs`, `monitors.rs` | Anschlüsse, Monitornamen/IDs, Erkennung |
+| `src/linux/ddc.rs`, `worker.rs` | DDC/CI über `/dev/i2c-N`, ein Thread je Monitor |
+| `src/linux/ipc.rs` | Protokoll Dienst ↔ Fenster (JSON-Zeilen über Unix-Socket) |
+| `src/linux/gui.rs`, `desktop.rs` | Einstellungsfenster (GTK4/libadwaita), Autostart, KDE-PowerDevil |
+| `packaging/` | `.desktop`-Dateien, udev-Regel, RPM-Spec, PKGBUILD |
+| `tools/make_icon.py` | erzeugt `res/displaxy.ico`, `res/installer-welcome.bmp` und `res/linux/*.png` |

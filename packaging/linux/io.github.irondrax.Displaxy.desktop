@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Displaxy
+GenericName=Helligkeit mehrerer Monitore
+Comment=Externe Monitore folgen dem Helligkeitsregler des Systems
+Exec=displaxy-settings
+Icon=io.github.irondrax.Displaxy
+Terminal=false
+Categories=Settings;HardwareSettings;
+Keywords=Helligkeit;Monitor;Bildschirm;DDC;Brightness;Display;
+StartupNotify=true

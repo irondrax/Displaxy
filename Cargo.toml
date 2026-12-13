@@ -2,17 +2,41 @@
 name = "displaxy"
 version = "0.1.0"
 edition = "2021"
-description = "Schlanker Helligkeitsregler für mehrere Monitore (DDC/CI + WMI)"
+description = "Schlanker Helligkeitsregler für mehrere Monitore (DDC/CI)"
 license = "MIT"
 build = "build.rs"
+
+[lib]
+name = "displaxy"
+path = "src/lib.rs"
 
 [[bin]]
 name = "Displaxy"
 path = "src/main.rs"
 
+# Linux: Hintergrunddienst (nur libc) und Einstellungsfenster (GTK4/libadwaita).
+[[bin]]
+name = "displaxyd"
+path = "src/bin/displaxyd.rs"
+required-features = ["linux"]
+
+[[bin]]
+name = "displaxy-settings"
+path = "src/bin/displaxy-settings.rs"
+required-features = ["gui"]
+
+[features]
+linux = []
+gui = ["linux", "dep:gtk4", "dep:libadwaita"]
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+gtk4 = { version = "0.11", features = ["v4_12"], optional = true }
+libadwaita = { version = "0.9", features = ["v1_5"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.101", features = [

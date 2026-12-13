@@ -1,9 +1,8 @@
-//! Displaxy – schlanker Helligkeitsregler für mehrere Monitore.
+//! Displaxy – schlanker Helligkeitsregler für mehrere Monitore (Windows).
 #![cfg_attr(windows, windows_subsystem = "windows")]
-#![cfg_attr(not(windows), allow(dead_code))]
 
-mod config;
-mod logic;
+#[cfg(windows)]
+use displaxy::{config, logic, slot};
 #[cfg(windows)]
 mod win;
 
@@ -14,6 +13,8 @@ fn main() {
 
 #[cfg(not(windows))]
 fn main() {
-    eprintln!("Displaxy läuft nur unter Windows.");
+    eprintln!(
+        "Dieses Programm ist die Windows-Version. Unter Linux: displaxyd und displaxy-settings."
+    );
     std::process::exit(1);
 }

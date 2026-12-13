@@ -1,4 +1,5 @@
-//! Einstellungen, gespeichert als JSON unter `%APPDATA%\Displaxy\config.json`.
+//! Einstellungen als JSON: Windows `%APPDATA%\Displaxy\config.json`,
+//! Linux `$XDG_CONFIG_HOME/displaxy/config.json` (Standard `~/.config/displaxy/config.json`).
 
 use crate::logic::{Range, MAX};
 use serde::{Deserialize, Serialize};
@@ -8,7 +9,7 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct MonitorSettings {
-    /// Eigener Name (leer/None = Name von Windows).
+    /// Eigener Name (leer/None = vom System gemeldeter Name).
     pub name: Option<String>,
     pub range_min: u32,
     pub range_max: u32,
@@ -61,9 +62,20 @@ impl Default for Config {
 
 impl Config {
     /// Standardpfad der Konfigurationsdatei.
+    #[cfg(windows)]
     pub fn default_path() -> Option<PathBuf> {
         let base = std::env::var_os("APPDATA")?;
         Some(PathBuf::from(base).join("Displaxy").join("config.json"))
+    }
+
+    /// Standardpfad der Konfigurationsdatei.
+    #[cfg(not(windows))]
+    pub fn default_path() -> Option<PathBuf> {
+        Some(
+            crate::config::xdg_config_home()?
+                .join("displaxy")
+                .join("config.json"),
+        )
     }
 
     /// Lädt die Konfiguration; bei fehlender oder kaputter Datei die Standardwerte.
@@ -112,6 +124,15 @@ impl Config {
     }
 }
 
+/// `$XDG_CONFIG_HOME` bzw. `~/.config`.
+#[cfg(not(windows))]
+pub fn xdg_config_home() -> Option<PathBuf> {
+    match std::env::var_os("XDG_CONFIG_HOME") {
+        Some(p) if !p.is_empty() && Path::new(&p).is_absolute() => Some(PathBuf::from(p)),
+        _ => Some(PathBuf::from(std::env::var_os("HOME")?).join(".config")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -121,9 +142,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("displaxy-test-{}", std::process::id()));
         let path = dir.join("config.json");
 
-        let mut c = Config::default();
-        c.show_contrast = true;
-        c.group_value = 33.0;
+        let mut c = Config {
+            show_contrast: true,
+            group_value: 33.0,
+            ..Config::default()
+        };
         {
             let m = c.monitor_mut(r"\\?\DISPLAY#ABC#1");
             m.name = Some("Links".into());

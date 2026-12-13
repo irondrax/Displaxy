@@ -1,0 +1,29 @@
+# Bau: Quellarchiv displaxy-$pkgver.tar.gz neben diese Datei legen, dann makepkg.
+pkgname=displaxy
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Externe Monitore folgen dem Helligkeitsregler des Systems (DDC/CI)"
+arch=('x86_64')
+url="https://github.com/irondrax/Displaxy"
+license=('MIT')
+depends=('gtk4' 'libadwaita' 'glibc' 'gcc-libs')
+makedepends=('cargo')
+options=('!lto' '!debug')
+install=displaxy.install
+source=("displaxy-$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+  cd "displaxy-$pkgver"
+  cargo build --release --locked --features gui --bin displaxyd --bin displaxy-settings
+}
+
+check() {
+  cd "displaxy-$pkgver"
+  cargo test --release --locked --lib
+}
+
+package() {
+  cd "displaxy-$pkgver"
+  ./packaging/linux/install-files.sh "$pkgdir" /usr
+}

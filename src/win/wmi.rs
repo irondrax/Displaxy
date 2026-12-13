@@ -3,7 +3,7 @@
 //! und Änderungen über den Windows-Helligkeitsregler mitbekommen (`WmiMonitorBrightnessEvent`).
 
 use super::util::{Notify, WM_APP_WMI_EVENT, WM_APP_WMI_READ};
-use super::worker::Slot;
+use crate::slot::Slot;
 use std::sync::Arc;
 use windows::core::{w, BSTR, PCWSTR};
 use windows::Win32::System::Com::{

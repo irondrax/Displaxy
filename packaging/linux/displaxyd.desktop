@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Displaxy (Hintergrunddienst)
+Comment=Externe Monitore folgen dem Helligkeitsregler des Systems
+Exec=displaxyd
+Icon=io.github.irondrax.Displaxy
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
