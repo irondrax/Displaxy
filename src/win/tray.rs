@@ -1,6 +1,6 @@
 //! Tray-Icon: zur Laufzeit gezeichnete Sonne (hell/dunkel passend zur Taskleiste).
 
-use super::util::{system_uses_light_theme, WM_APP_TRAY};
+use super::util::WM_APP_TRAY;
 use std::ffi::c_void;
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Gdi::{
@@ -83,7 +83,7 @@ impl Tray {
 
     fn replace_icon(&mut self) {
         let old = self.icon;
-        self.icon = create_sun_icon(!system_uses_light_theme());
+        self.icon = create_sun_icon();
         if !old.is_invalid() {
             unsafe {
                 let _ = DestroyIcon(old);
@@ -123,7 +123,7 @@ fn sun_coverage(x: f32, y: f32) -> bool {
     false
 }
 
-fn create_sun_icon(white: bool) -> HICON {
+fn create_sun_icon() -> HICON {
     unsafe {
         let dpi = GetDpiForSystem();
         let n = GetSystemMetricsForDpi(SM_CXSMICON, dpi).clamp(16, 256);
@@ -144,7 +144,8 @@ fn create_sun_icon(white: bool) -> HICON {
             return HICON::default();
         };
         let px = std::slice::from_raw_parts_mut(bits as *mut u32, (n * n) as usize);
-        let rgb: u32 = if white { 0xFFFFFF } else { 0x1A1A1A };
+        // Gelb wie das App-Symbol, unabhängig vom Taskleisten-Design.
+        const YELLOW: (u32, u32, u32) = (0xFF, 0xB9, 0x00);
         const SS: i32 = 4; // 4×4 Supersampling für weiche Kanten
         for y in 0..n {
             for x in 0..n {
@@ -159,7 +160,10 @@ fn create_sun_icon(white: bool) -> HICON {
                     }
                 }
                 let a = (hits * 255 / (SS * SS)) as u32;
-                px[(y * n + x) as usize] = (a << 24) | rgb;
+                // Vormultipliziertes Alpha für weiche Kanten.
+                let ch = |c: u32| c * a / 255;
+                px[(y * n + x) as usize] =
+                    (a << 24) | (ch(YELLOW.0) << 16) | (ch(YELLOW.1) << 8) | ch(YELLOW.2);
             }
         }
         let mask = CreateBitmap(n, n, 1, 1, None);
