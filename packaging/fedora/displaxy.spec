@@ -1,6 +1,6 @@
-# Bau: rpmbuild -bb --define "pkgver 0.1.1" packaging/fedora/displaxy.spec
+# Bau: rpmbuild -bb --define "pkgver 0.1.2" packaging/fedora/displaxy.spec
 #      (Quellarchiv displaxy-<version>.tar.gz in ~/rpmbuild/SOURCES)
-%{!?pkgver:%global pkgver 0.1.1}
+%{!?pkgver:%global pkgver 0.1.2}
 # Rust-Binärdateien sind bereits gestrippt.
 %global debug_package %{nil}
 
@@ -48,6 +48,9 @@ cargo build --release --locked --features gui --bin displaxyd --bin displaxy-set
 %{_prefix}/lib/modules-load.d/displaxy.conf
 
 %changelog
+* Thu Dec 17 2026 Displaxy <noreply@github.com> - 0.1.2-1
+- Installer: Umlaute korrekt; Über-Dialog verlinkt GitHub
+
 * Sun Dec 13 2026 Displaxy <noreply@github.com> - 0.1.1-1
 - Gelbes Tray-Symbol (Windows)
 - Erste Linux-Version

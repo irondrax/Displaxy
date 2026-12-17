@@ -32,7 +32,7 @@ use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, Lo
 use windows::Win32::System::Threading::{
     CreateMutexW, OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
 };
-use windows::Win32::UI::Shell::NIN_SELECT;
+use windows::Win32::UI::Shell::{ShellExecuteW, NIN_SELECT};
 
 /// NIN_SELECT | NINF_KEY
 const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
@@ -574,15 +574,27 @@ fn tray_menu(hwnd: HWND, x: i32, y: i32) {
                      • Ketten-Symbol: Bildschirme koppeln. Ist der Laptop-Bildschirm gekoppelt,\n  \
                      steuert der Windows-Helligkeitsregler alle gekoppelten Bildschirme.\n\
                      • Bereichs-Symbol: Min/Max je Bildschirm festlegen.\n\
-                     • Rechtsklick oder Doppelklick auf einen Namen: umbenennen.",
-                    env!("CARGO_PKG_VERSION")
+                     • Rechtsklick oder Doppelklick auf einen Namen: umbenennen.\n\n\
+                     Quellcode und Downloads:\n{}\n\nGitHub-Seite jetzt öffnen?",
+                    env!("CARGO_PKG_VERSION"),
+                    GITHUB_URL
                 ));
-                MessageBoxW(
+                let answer = MessageBoxW(
                     Some(hwnd),
                     PCWSTR(text.as_ptr()),
                     w!("Über Displaxy"),
-                    MB_OK | MB_ICONINFORMATION,
+                    MB_YESNO | MB_ICONINFORMATION,
                 );
+                if answer == IDYES {
+                    ShellExecuteW(
+                        Some(hwnd),
+                        w!("open"),
+                        w!("https://github.com/irondrax/Displaxy"),
+                        PCWSTR::null(),
+                        PCWSTR::null(),
+                        SW_SHOWNORMAL,
+                    );
+                }
             }
             CMD_EXIT => {
                 let _ = DestroyWindow(hwnd);
@@ -591,6 +603,8 @@ fn tray_menu(hwnd: HWND, x: i32, y: i32) {
         }
     }
 }
+
+const GITHUB_URL: &str = "https://github.com/irondrax/Displaxy";
 
 extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
