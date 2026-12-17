@@ -15,11 +15,11 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "Displaxy"
       VALUE "FileDescription", "Displaxy - Helligkeit mehrerer Monitore"
-      VALUE "FileVersion", "0.1.0"
+      VALUE "FileVersion", "0.1.1"
       VALUE "InternalName", "Displaxy"
       VALUE "OriginalFilename", "Displaxy.exe"
       VALUE "ProductName", "Displaxy"
-      VALUE "ProductVersion", "0.1.0"
+      VALUE "ProductVersion", "0.1.1"
     END
   END
   BLOCK "VarFileInfo"

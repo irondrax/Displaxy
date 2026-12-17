@@ -1,6 +1,6 @@
 # Bau: Quellarchiv displaxy-$pkgver.tar.gz neben diese Datei legen, dann makepkg.
 pkgname=displaxy
-pkgver=0.1.0
+pkgver=0.1.1
 pkgrel=1
 pkgdesc="Externe Monitore folgen dem Helligkeitsregler des Systems (DDC/CI)"
 arch=('x86_64')
