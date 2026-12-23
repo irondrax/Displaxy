@@ -62,6 +62,15 @@ pub struct MonitorState {
     pub backlight_max: Option<u32>,
 }
 
+/// Angeschlossener, aber nicht steuerbarer Monitor.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct ProblemState {
+    pub port: String,
+    pub name: String,
+    /// Grund und Abhilfe in Klartext.
+    pub text: String,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct State {
     pub demo: bool,
@@ -69,6 +78,9 @@ pub struct State {
     pub scanning: bool,
     pub show_contrast: bool,
     pub monitors: Vec<MonitorState>,
+    /// Fehlt bei Diensten vor 0.1.4.
+    #[serde(default)]
+    pub problems: Vec<ProblemState>,
 }
 
 /// Pfad des Sockets: `$XDG_RUNTIME_DIR/displaxy.sock`.
@@ -136,6 +148,13 @@ mod tests {
             serde_json::from_str::<Request>(r#"{"cmd":"subscribe"}"#).unwrap(),
             Request::Subscribe
         );
+    }
+
+    #[test]
+    fn state_from_older_daemon_is_readable() {
+        let old = r#"{"demo":false,"scanning":false,"show_contrast":true,"monitors":[]}"#;
+        let s: State = serde_json::from_str(old).unwrap();
+        assert!(s.show_contrast && s.problems.is_empty());
     }
 
     #[test]

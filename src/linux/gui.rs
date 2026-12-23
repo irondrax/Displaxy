@@ -116,6 +116,8 @@ struct Ui {
     page: adw::PreferencesPage,
     banner: adw::Banner,
     empty: adw::PreferencesGroup,
+    problems: adw::PreferencesGroup,
+    problem_rows: RefCell<Vec<adw::ActionRow>>,
     groups: RefCell<Vec<adw::PreferencesGroup>>,
     rows: RefCell<HashMap<String, Rc<MonRows>>>,
     layout: RefCell<String>,
@@ -221,6 +223,12 @@ impl Ui {
             .visible(false)
             .build();
         page.add(&empty);
+        let problems = adw::PreferencesGroup::builder()
+            .title("Angeschlossen, aber nicht steuerbar")
+            .description("Einzelheiten zeigt im Terminal: displaxyd --diagnose")
+            .visible(false)
+            .build();
+        page.add(&problems);
         page.add(&general);
 
         let ui = Rc::new(Ui {
@@ -231,6 +239,8 @@ impl Ui {
             page,
             banner,
             empty,
+            problems,
+            problem_rows: RefCell::default(),
             groups: RefCell::default(),
             rows: RefCell::default(),
             layout: RefCell::default(),
@@ -413,7 +423,8 @@ impl Ui {
         self.rescan
             .set_subtitle(if state.scanning { "Erkenne …" } else { "" });
         self.empty
-            .set_visible(!state.scanning && state.monitors.is_empty());
+            .set_visible(!state.scanning && state.monitors.is_empty() && state.problems.is_empty());
+        self.update_problems(&state);
         let rows = self.rows.borrow();
         let panel = state.monitors.iter().any(|m| m.internal);
         for m in &state.monitors {
@@ -426,6 +437,26 @@ impl Ui {
         *self.state.borrow_mut() = state;
         self.stack.set_visible_child_name("page");
         self.update_banner();
+    }
+
+    fn update_problems(&self, state: &State) {
+        if self.state.borrow().problems == state.problems {
+            return;
+        }
+        for row in self.problem_rows.borrow_mut().drain(..) {
+            self.problems.remove(&row);
+        }
+        for p in &state.problems {
+            let row = adw::ActionRow::builder()
+                .use_markup(false)
+                .title(format!("{} ({})", p.name, p.port))
+                .subtitle(&p.text)
+                .build();
+            row.add_prefix(&gtk::Image::from_icon_name("dialog-warning-symbolic"));
+            self.problems.add(&row);
+            self.problem_rows.borrow_mut().push(row);
+        }
+        self.problems.set_visible(!state.problems.is_empty());
     }
 
     fn update_banner(&self) {

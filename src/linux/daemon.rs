@@ -5,7 +5,7 @@
 //! Desktop die Helligkeit des Panels, folgen alle gekoppelten externen Monitore.
 
 use super::backlight::Backlight;
-use super::ipc::{self, LineBuffer, MonitorState, Request, State, PANEL_ID};
+use super::ipc::{self, LineBuffer, MonitorState, ProblemState, Request, State, PANEL_ID};
 use super::monitors::{self, Scan, PANEL_NAME};
 use super::uevent;
 use super::worker::{DdcWorker, Msg, Queue};
@@ -61,6 +61,7 @@ pub struct Daemon {
     opts: Options,
     cfg: Config,
     mons: Vec<Mon>,
+    problems: Vec<ProblemState>,
     queue: Arc<Queue>,
     listener: UnixListener,
     uevents: Option<uevent::Socket>,
@@ -150,6 +151,7 @@ impl Daemon {
             opts,
             cfg,
             mons: Vec::new(),
+            problems: Vec::new(),
             queue: Queue::new().map_err(StartError::Io)?,
             listener,
             uevents,
@@ -175,6 +177,7 @@ impl Daemon {
             demo: self.opts.demo,
             scanning: self.scanning,
             show_contrast: self.cfg.show_contrast,
+            problems: self.problems.clone(),
             monitors: self
                 .mons
                 .iter()
@@ -372,6 +375,15 @@ impl Daemon {
         self.scanning = false;
         self.dirty = true;
         let silent = scan.silent();
+        self.problems = scan
+            .problems
+            .iter()
+            .map(|p| ProblemState {
+                port: p.port.clone(),
+                name: p.name.clone(),
+                text: p.reason.help().to_owned(),
+            })
+            .collect();
         let mut mons = Vec::new();
         if self.opts.demo {
             mons = demo_monitors(&self.mons);
@@ -868,7 +880,12 @@ mod tests {
     #[test]
     fn silent_monitor_is_retried_until_exhausted() {
         let silent = || Scan {
-            notes: vec!["DP-2: keine Antwort".into()],
+            problems: vec![monitors::Problem {
+                port: "DP-2".into(),
+                name: "ASM-156FC".into(),
+                reason: monitors::Reason::NoReply,
+                detail: String::new(),
+            }],
             ..Scan::default()
         };
         let mut d = daemon("dmn4");
@@ -880,6 +897,7 @@ mod tests {
         }
         d.on_scanned(silent());
         assert!(d.rescan_at.is_none());
+        assert_eq!(d.state().problems[0].name, "ASM-156FC");
         // Neuer Anlass (Aufwachen, Hotplug) → wieder von vorn.
         d.schedule_scan();
         d.rescan_at = None;
