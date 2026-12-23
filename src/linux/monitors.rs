@@ -30,6 +30,14 @@ pub struct Scan {
     pub notes: Vec<String>,
 }
 
+impl Scan {
+    /// Ein angeschlossener externer Monitor ist (noch) nicht steuerbar, z. B. kurz nach dem
+    /// Aufwachen – eine spätere Suche kann ihn finden.
+    pub fn silent(&self) -> bool {
+        !self.notes.is_empty()
+    }
+}
+
 /// Offener Bus mit gelesener Helligkeit und (falls vorhanden) Kontrast.
 type Probe = (Bus, (u32, u32), Option<(u32, u32)>);
 

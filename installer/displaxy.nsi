@@ -2,8 +2,8 @@
 ; Installiert nur für den aktuellen Benutzer, ohne Administratorrechte.
 ;
 ; Bauen (aus dem Ordner installer/):
-;   makensis -DVERSION=0.1.2 displaxy.nsi          (nimmt ..\target\release\Displaxy.exe)
-;   makensis -DVERSION=0.1.2 -DEXE=<pfad> displaxy.nsi
+;   makensis -DVERSION=0.1.3 displaxy.nsi          (nimmt ..\target\release\Displaxy.exe)
+;   makensis -DVERSION=0.1.3 -DEXE=<pfad> displaxy.nsi
 
 Unicode true
 ManifestDPIAware true

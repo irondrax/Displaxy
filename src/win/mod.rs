@@ -9,7 +9,7 @@ mod wmi;
 mod worker;
 
 use crate::config::Config;
-use crate::logic::{propagate, raw_to_percent, EchoFilter, Member, Range};
+use crate::logic::{propagate, raw_to_percent, EchoFilter, Member, Range, Retry};
 use monitors::Found;
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -98,6 +98,7 @@ pub struct App {
     cfg_path: Option<PathBuf>,
     pub monitors: Vec<Monitor>,
     enum_gen: u64,
+    retry: Retry,
     wmi: Option<wmi::WmiWorker>,
     wmi_events: bool,
     echo: EchoFilter,
@@ -332,6 +333,8 @@ impl App {
                 });
             } else if let Some(ddc) = f.ddc {
                 let (bcur, bmax) = ddc.brightness;
+                // Während der Suche vom Nutzer verstellt: dessen Wert gilt.
+                let recent = old.iter().find(|m| m.id == f.id && m.user_recent());
                 let worker = worker::DdcWorker::spawn(
                     f.id.clone(),
                     ddc.handle,
@@ -339,12 +342,15 @@ impl App {
                     ddc.contrast.map(|c| c.1),
                     notify,
                 );
+                if let Some(m) = recent {
+                    worker.set_brightness(m.brightness);
+                }
                 list.push(Monitor {
                     id: f.id,
                     default_name: f.name,
                     internal: false,
                     ready: true,
-                    brightness: raw_to_percent(bcur, bmax),
+                    brightness: recent.map_or(raw_to_percent(bcur, bmax), |m| m.brightness),
                     contrast: ddc.contrast.map(|(c, m)| raw_to_percent(c, m)),
                     ctrl: Ctrl::Ddc(worker),
                     last_user: None,
@@ -475,6 +481,18 @@ impl App {
     }
 }
 
+/// Plant eine Suche nach einem neuen Anlass (Aufwachen, Hotplug …).
+fn schedule_enumeration(hwnd: HWND, ms: u32) {
+    with_app(|a| a.retry.reset());
+    unsafe {
+        SetTimer(Some(hwnd), TIMER_REENUM, ms, None);
+    }
+}
+
+fn is_dragging() -> bool {
+    with_app(|a| a.ui.is_dragging()) == Some(true)
+}
+
 fn start_enumeration() {
     if with_app(|a| a.demo) != Some(false) {
         return;
@@ -489,8 +507,8 @@ fn start_enumeration() {
         .name("enum".into())
         .stack_size(256 * 1024)
         .spawn(move || {
-            let found = monitors::enumerate();
-            notify.post_box(WM_APP_ENUM_DONE, gen as usize, Box::new(found));
+            let result = monitors::enumerate();
+            notify.post_box(WM_APP_ENUM_DONE, gen as usize, Box::new(result));
         });
 }
 
@@ -566,7 +584,10 @@ fn tray_menu(hwnd: HWND, x: i32, y: i32) {
                     a.relayout();
                 });
             }
-            CMD_REDETECT => start_enumeration(),
+            CMD_REDETECT => {
+                with_app(|a| a.retry.reset());
+                start_enumeration();
+            }
             CMD_ABOUT => {
                 let text = wide(&format!(
                     "Displaxy {}\n\nSchlanker Helligkeitsregler für mehrere Bildschirme.\n\n\
@@ -626,13 +647,24 @@ extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                 return LRESULT(0);
             }
             WM_APP_ENUM_DONE => {
-                let found = take_box::<Vec<Found>>(lp);
+                let (found, silent) = *take_box::<(Vec<Found>, bool)>(lp);
                 let gen = wp.0 as u64;
-                with_app(|a| {
-                    if gen == a.enum_gen {
-                        a.on_enum(*found);
-                    }
-                });
+                if with_app(|a| gen == a.enum_gen) != Some(true) {
+                    return LRESULT(0);
+                }
+                if is_dragging() {
+                    // Regler nicht unter dem Mauszeiger austauschen – gleich noch einmal suchen.
+                    SetTimer(Some(hwnd), TIMER_REENUM, 2000, None);
+                    return LRESULT(0);
+                }
+                let delay = with_app(|a| {
+                    a.on_enum(found);
+                    silent.then(|| a.retry.next_delay()).flatten()
+                })
+                .flatten();
+                if let Some(d) = delay {
+                    SetTimer(Some(hwnd), TIMER_REENUM, d.as_millis() as u32, None);
+                }
                 return LRESULT(0);
             }
             WM_APP_DDC_READ => {
@@ -650,16 +682,16 @@ extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                 return LRESULT(0);
             }
             WM_DISPLAYCHANGE => {
-                SetTimer(Some(hwnd), TIMER_REENUM, 1500, None);
+                schedule_enumeration(hwnd, 1500);
             }
             WM_DEVICECHANGE => {
                 if matches!(wp.0 as u32, DBT_DEVICEARRIVAL | DBT_DEVICEREMOVECOMPLETE) {
-                    SetTimer(Some(hwnd), TIMER_REENUM, 1500, None);
+                    schedule_enumeration(hwnd, 1500);
                 }
             }
             WM_POWERBROADCAST => {
                 if matches!(wp.0 as u32, PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND) {
-                    SetTimer(Some(hwnd), TIMER_REENUM, 3000, None);
+                    schedule_enumeration(hwnd, 3000);
                 }
                 return LRESULT(1);
             }
@@ -847,6 +879,7 @@ pub fn run() {
                 cfg_path,
                 monitors: Vec::new(),
                 enum_gen: 0,
+                retry: Retry::default(),
                 wmi: None,
                 wmi_events: false,
                 echo: EchoFilter::default(),

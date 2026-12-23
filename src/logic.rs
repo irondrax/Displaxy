@@ -105,6 +105,29 @@ pub fn propagate(
     Some((g, changes))
 }
 
+/// Wartezeiten für erneute Suchen, wenn ein angeschlossener Monitor (z. B. nach dem
+/// Ruhezustand) noch nicht auf DDC/CI antwortet. Nach dem letzten Versuch ist Schluss.
+#[derive(Debug, Default)]
+pub struct Retry {
+    attempt: usize,
+}
+
+impl Retry {
+    const DELAYS: [u64; 5] = [2, 4, 8, 15, 30];
+
+    /// Wartezeit bis zum nächsten Versuch; `None`, wenn alle verbraucht sind.
+    pub fn next_delay(&mut self) -> Option<Duration> {
+        let secs = *Self::DELAYS.get(self.attempt)?;
+        self.attempt += 1;
+        Some(Duration::from_secs(secs))
+    }
+
+    /// Neuer Anlass (Aufwachen, Hotplug, Nutzer): wieder von vorn.
+    pub fn reset(&mut self) {
+        self.attempt = 0;
+    }
+}
+
 /// Erkennt WMI-Helligkeitsereignisse, die durch eigene Setzvorgänge ausgelöst wurden.
 #[derive(Debug, Default)]
 pub struct EchoFilter {
@@ -146,6 +169,18 @@ impl EchoFilter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retry_is_bounded_and_resets() {
+        let mut r = Retry::default();
+        let all: Vec<u64> = std::iter::from_fn(|| r.next_delay())
+            .map(|d| d.as_secs())
+            .collect();
+        assert_eq!(all, [2, 4, 8, 15, 30]);
+        assert_eq!(r.next_delay(), None);
+        r.reset();
+        assert_eq!(r.next_delay(), Some(Duration::from_secs(2)));
+    }
 
     #[test]
     fn range_new_orders_and_clamps() {

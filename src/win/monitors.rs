@@ -168,7 +168,9 @@ unsafe extern "system" fn enum_proc(
 }
 
 /// Erkennt alle Bildschirme. Langsam (DDC/CI-Abfragen) → nur im Hintergrund-Thread aufrufen.
-pub fn enumerate() -> Vec<Found> {
+/// Der zweite Wert ist `true`, wenn ein angeschlossener externer Bildschirm (noch) nicht auf
+/// DDC/CI antwortet, z. B. kurz nach dem Aufwachen.
+pub fn enumerate() -> (Vec<Found>, bool) {
     let mut targets = display_targets();
     let mut hmons: Vec<HMONITOR> = Vec::new();
     unsafe {
@@ -182,6 +184,7 @@ pub fn enumerate() -> Vec<Found> {
 
     let mut found = Vec::new();
     let mut have_internal = false;
+    let mut silent = false;
     for hmon in hmons {
         let mut info = MONITORINFOEXW::default();
         info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
@@ -215,6 +218,7 @@ pub fn enumerate() -> Vec<Found> {
 
         let tgts = targets.remove(&device).unwrap_or_default();
         let n = tgts.len().max(handles.len());
+        silent |= n == 0;
         for k in 0..n {
             let tgt = tgts.get(k);
             let phys = handles.get_mut(k).and_then(Option::take);
@@ -251,8 +255,12 @@ pub fn enumerate() -> Vec<Found> {
                 }
                 continue;
             }
-            let Some((handle, _)) = phys else { continue };
+            let Some((handle, _)) = phys else {
+                silent = true;
+                continue;
+            };
             let Some(brightness) = handle.get_vcp(VCP_BRIGHTNESS) else {
+                silent = true;
                 continue;
             };
             let contrast = handle.get_vcp(VCP_CONTRAST);
@@ -271,5 +279,5 @@ pub fn enumerate() -> Vec<Found> {
     }
     // Nach Anordnung sortieren: von links nach rechts, dann von oben nach unten.
     found.sort_by_key(|f| f.pos);
-    found
+    (found, silent)
 }

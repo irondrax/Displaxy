@@ -10,7 +10,7 @@ use super::monitors::{self, Scan, PANEL_NAME};
 use super::uevent;
 use super::worker::{DdcWorker, Msg, Queue};
 use crate::config::Config;
-use crate::logic::{propagate, raw_to_percent, EchoFilter, Member, Range};
+use crate::logic::{propagate, raw_to_percent, EchoFilter, Member, Range, Retry};
 use std::fs::File;
 use std::io::{ErrorKind, Read, Seek};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
@@ -30,7 +30,8 @@ enum Ctrl {
     Ddc(DdcWorker),
     Demo,
     /// Während einer Neuerkennung vorübergehend ohne Verbindung.
-    Detached,
+    /// Zwischenzeitlich gewünschte Werte (Helligkeit, Kontrast) werden danach gesetzt.
+    Detached(Option<u32>, Option<u32>),
 }
 
 struct Mon {
@@ -70,6 +71,8 @@ pub struct Daemon {
     scanning: bool,
     rescan_at: Option<Instant>,
     rescan_again: bool,
+    retry: Retry,
+    wake: Option<OwnedFd>,
     save_at: Option<Instant>,
     dirty: bool,
     quit: bool,
@@ -88,6 +91,24 @@ fn signal_fd() -> Option<OwnedFd> {
         libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
         let fd = libc::signalfd(-1, &set, libc::SFD_CLOEXEC | libc::SFD_NONBLOCK);
         (fd >= 0).then(|| OwnedFd::from_raw_fd(fd))
+    }
+}
+
+/// timerfd, der lesbar wird, sobald die Systemuhr springt. Das passiert bei jedem Aufwachen
+/// aus Standby/Ruhezustand; der Dienst muss dafür nichts abfragen.
+fn wake_fd() -> Option<OwnedFd> {
+    // SAFETY: Systemaufrufe mit gültigen Argumenten; der Deskriptor geht in OwnedFd über.
+    unsafe {
+        let fd = libc::timerfd_create(libc::CLOCK_REALTIME, libc::TFD_CLOEXEC | libc::TFD_NONBLOCK);
+        if fd < 0 {
+            return None;
+        }
+        let fd = OwnedFd::from_raw_fd(fd);
+        let mut spec: libc::itimerspec = std::mem::zeroed();
+        spec.it_value.tv_sec = i32::MAX as libc::time_t; // 2038: läuft praktisch nie ab
+        let flags = libc::TFD_TIMER_ABSTIME | libc::TFD_TIMER_CANCEL_ON_SET;
+        (libc::timerfd_settime(fd.as_raw_fd(), flags, &spec, std::ptr::null_mut()) == 0)
+            .then_some(fd)
     }
 }
 
@@ -139,6 +160,8 @@ impl Daemon {
             scanning: false,
             rescan_at: None,
             rescan_again: false,
+            retry: Retry::default(),
+            wake: wake_fd(),
             save_at: None,
             dirty: false,
             quit: false,
@@ -227,12 +250,13 @@ impl Daemon {
     /// Setzt einen Monitor auf `value` (ohne Kopplung).
     fn apply(&mut self, i: usize, value: u32) {
         let m = &mut self.mons[i];
-        match &m.ctrl {
+        match &mut m.ctrl {
             Ctrl::Ddc(w) => w.set_brightness(value),
             // Das Panel stellt im echten Betrieb das Einstellungsfenster über logind ein;
             // die zu erwartende Rückmeldung soll keine neue Kopplung auslösen.
             Ctrl::Panel(_) => self.echo.record(value, Instant::now()),
-            Ctrl::Demo | Ctrl::Detached => {}
+            Ctrl::Detached(b, _) => *b = Some(value),
+            Ctrl::Demo => {}
         }
         m.brightness = Some(value);
         self.dirty = true;
@@ -302,6 +326,12 @@ impl Daemon {
 
     // ---------- Erkennung ----------
 
+    /// Plant eine Suche nach einem neuen Anlass (Aufwachen, Hotplug …).
+    fn schedule_scan(&mut self) {
+        self.retry.reset();
+        self.rescan_at = Some(Instant::now() + RESCAN_DELAY);
+    }
+
     fn start_scan(&mut self) {
         self.rescan_at = None;
         if self.scanning {
@@ -317,7 +347,7 @@ impl Daemon {
         // Alte Verbindungen schließen, damit sich Erkennung und Worker nicht in die Quere kommen.
         for m in &mut self.mons {
             if matches!(m.ctrl, Ctrl::Ddc(_)) {
-                m.ctrl = Ctrl::Detached;
+                m.ctrl = Ctrl::Detached(None, None);
             }
         }
         let q = self.queue.clone();
@@ -341,6 +371,7 @@ impl Daemon {
     fn on_scanned(&mut self, scan: Scan) {
         self.scanning = false;
         self.dirty = true;
+        let silent = scan.silent();
         let mut mons = Vec::new();
         if self.opts.demo {
             mons = demo_monitors(&self.mons);
@@ -364,13 +395,29 @@ impl Daemon {
                     e.contrast.map(|c| c.1),
                     self.queue.clone(),
                 );
+                // Während der Suche gewünschte Werte jetzt nachholen.
+                let (want_b, want_c) = match self.mons.iter().find(|m| m.id == e.id) {
+                    Some(Mon {
+                        ctrl: Ctrl::Detached(b, c),
+                        ..
+                    }) => (*b, *c),
+                    _ => (None, None),
+                };
+                if let Some(b) = want_b {
+                    worker.set_brightness(b);
+                }
+                if let Some(c) = want_c {
+                    worker.set_contrast(c);
+                }
+                let read_b = raw_to_percent(e.brightness.0, e.brightness.1);
+                let read_c = e.contrast.map(|(c, m)| raw_to_percent(c, m));
                 mons.push(Mon {
                     id: e.id,
                     default_name: e.name,
                     port: e.port,
                     internal: false,
-                    brightness: Some(raw_to_percent(e.brightness.0, e.brightness.1)),
-                    contrast: e.contrast.map(|(c, m)| raw_to_percent(c, m)),
+                    brightness: want_b.or(Some(read_b)),
+                    contrast: read_c.map(|c| want_c.unwrap_or(c)),
                     ctrl: Ctrl::Ddc(worker),
                 });
             }
@@ -397,6 +444,8 @@ impl Daemon {
         self.apply_group();
         if std::mem::take(&mut self.rescan_again) {
             self.rescan_at = Some(Instant::now() + RESCAN_DELAY);
+        } else if silent && self.rescan_at.is_none() {
+            self.rescan_at = self.retry.next_delay().map(|d| Instant::now() + d);
         }
     }
 
@@ -432,16 +481,20 @@ impl Daemon {
                 if self.mons[i].internal && !self.opts.demo {
                     return; // Panel stellt das Fenster über logind ein.
                 }
-                if let Ctrl::Ddc(w) = &self.mons[i].ctrl {
-                    w.set_brightness(value.min(crate::logic::MAX));
+                match &mut self.mons[i].ctrl {
+                    Ctrl::Ddc(w) => w.set_brightness(value.min(crate::logic::MAX)),
+                    Ctrl::Detached(b, _) => *b = Some(value.min(crate::logic::MAX)),
+                    _ => {}
                 }
                 self.set_linked_value(i, value);
             }
             Request::SetContrast { id, value } => {
                 let Some(i) = idx(self, &id) else { return };
                 let value = value.min(crate::logic::MAX);
-                if let Ctrl::Ddc(w) = &self.mons[i].ctrl {
-                    w.set_contrast(value);
+                match &mut self.mons[i].ctrl {
+                    Ctrl::Ddc(w) => w.set_contrast(value),
+                    Ctrl::Detached(_, c) => *c = Some(value),
+                    _ => {}
                 }
                 if self.mons[i].contrast.is_some() {
                     self.mons[i].contrast = Some(value);
@@ -476,7 +529,10 @@ impl Daemon {
                 self.cfg.show_contrast = show;
                 self.config_changed();
             }
-            Request::Rescan => self.start_scan(),
+            Request::Rescan => {
+                self.retry.reset();
+                self.start_scan();
+            }
             Request::Quit => self.quit = true,
         }
     }
@@ -536,6 +592,10 @@ impl Daemon {
                     libc::POLLIN,
                 ),
                 pollfd(self.uevents.as_ref().map_or(-1, |u| u.fd()), libc::POLLIN),
+                pollfd(
+                    self.wake.as_ref().map_or(-1, |w| w.as_raw_fd()),
+                    libc::POLLIN,
+                ),
             ];
             let n_fixed = fds.len();
             fds.extend(
@@ -591,12 +651,19 @@ impl Daemon {
                         "backlight" if ev.action == "change" => {
                             self.read_panel_device(ev.devname());
                         }
-                        "backlight" | "drm" => {
-                            self.rescan_at = Some(Instant::now() + RESCAN_DELAY);
-                        }
+                        "backlight" | "drm" => self.schedule_scan(),
                         _ => {}
                     }
                 }
+            }
+            if ready(4) {
+                if let Some(w) = &self.wake {
+                    let mut n = 0u64;
+                    // SAFETY: liest 8 Bytes in eine gültige Variable; ECANCELED ist erwartet
+                    // und macht den Zeitgeber für das nächste Aufwachen wieder scharf.
+                    unsafe { libc::read(w.as_raw_fd(), (&mut n as *mut u64).cast(), 8) };
+                }
+                self.schedule_scan();
             }
             let changed: Vec<String> = (0..n_notify)
                 .filter(|&k| ready(n_fixed + k))
@@ -796,6 +863,28 @@ mod tests {
             value: 60,
         });
         assert_eq!(values(&d), vec![Some(100), Some(60), Some(80)]);
+    }
+
+    #[test]
+    fn silent_monitor_is_retried_until_exhausted() {
+        let silent = || Scan {
+            notes: vec!["DP-2: keine Antwort".into()],
+            ..Scan::default()
+        };
+        let mut d = daemon("dmn4");
+        assert!(d.wake.is_some());
+        assert!(d.rescan_at.is_none()); // alles gefunden → keine Wiederholung
+        for _ in 0..5 {
+            d.on_scanned(silent());
+            assert!(d.rescan_at.take().is_some());
+        }
+        d.on_scanned(silent());
+        assert!(d.rescan_at.is_none());
+        // Neuer Anlass (Aufwachen, Hotplug) → wieder von vorn.
+        d.schedule_scan();
+        d.rescan_at = None;
+        d.on_scanned(silent());
+        assert!(d.rescan_at.is_some());
     }
 
     #[test]

@@ -222,6 +222,11 @@ impl Default for Ui {
 }
 
 impl Ui {
+    /// Wird gerade ein Regler gezogen?
+    pub fn is_dragging(&self) -> bool {
+        self.drag.is_some()
+    }
+
     fn s(&self, v: i32) -> i32 {
         scale(v, self.dpi)
     }
