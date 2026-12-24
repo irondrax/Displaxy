@@ -30,22 +30,6 @@ jobs:
       - name: Release-Build
         run: cargo build --locked --release
 
-      - name: Bildschirmfoto (vorübergehend)
-        shell: pwsh
-        run: |
-          Add-Type -AssemblyName System.Drawing, System.Windows.Forms
-          $p = Start-Process target/release/Displaxy.exe --demo -PassThru
-          Start-Sleep 5
-          $w = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-          $b = New-Object System.Drawing.Bitmap 390, 320
-          $g = [System.Drawing.Graphics]::FromImage($b)
-          $g.CopyFromScreen($w.Right - 390, $w.Bottom - 320, 0, 0, $b.Size)
-          $m = New-Object System.IO.MemoryStream
-          $b.Save($m, [System.Drawing.Imaging.ImageFormat]::Png)
-          "Speicher offen: $((Get-Process -Id $p.Id).PrivateMemorySize64 / 1KB) KB"
-          "SHOT:" + [Convert]::ToBase64String($m.ToArray()) + ":END"
-          Stop-Process $p
-
       - name: Version lesen
         id: ver
         shell: pwsh
