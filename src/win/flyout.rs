@@ -1,9 +1,10 @@
-//! Das Regler-Fenster („Flyout“) über dem Tray: selbst gezeichnet mit GDI, DPI-skaliert.
+//! Das Regler-Fenster („Flyout“) über dem Tray: selbst gezeichnet (`gfx`), DPI-skaliert.
 //!
 //! Pro Bildschirm: Name, Symbole für Koppeln (Kette) und Bereich (|↔|), Helligkeitsregler mit
 //! Wert und optional ein Kontrastregler. Das Fenster wird beim Schließen zerstört, damit im
 //! Leerlauf keine GDI-Ressourcen belegt bleiben.
 
+use super::gfx::{Gdiplus, Painter, RectF32};
 use super::util::*;
 use super::{hinstance, with_app, App};
 use crate::logic::Range;
@@ -123,7 +124,7 @@ struct Fonts {
 
 impl Fonts {
     fn new(dpi: u32) -> Fonts {
-        let make = |px: i32, weight: i32| unsafe {
+        let make = |px: i32, weight: i32, face: PCWSTR| unsafe {
             CreateFontW(
                 -scale(px, dpi),
                 0,
@@ -138,13 +139,14 @@ impl Fonts {
                 CLIP_DEFAULT_PRECIS,
                 CLEARTYPE_QUALITY,
                 DEFAULT_PITCH.0 as u32,
-                w!("Segoe UI"),
+                face,
             )
         };
         Fonts {
-            name: make(14, 400),
-            value: make(14, 600),
-            small: make(12, 400),
+            name: make(14, 400, w!("Segoe UI")),
+            // Eigene Familie statt Stärke 600: GDI+ kennt nur „normal“ und „fett“.
+            value: make(14, 400, w!("Segoe UI Semibold")),
+            small: make(12, 400, w!("Segoe UI")),
         }
     }
 }
@@ -189,6 +191,7 @@ pub struct Ui {
     pub pal: Palette,
     dpi: u32,
     fonts: Option<Fonts>,
+    gdiplus: Option<Gdiplus>,
     edit_brush: HBRUSH,
     work: RECT,
     edge: Edge,
@@ -207,6 +210,7 @@ impl Default for Ui {
             pal: Palette::current(),
             dpi: 96,
             fonts: None,
+            gdiplus: None,
             edit_brush: HBRUSH::default(),
             work: RECT::default(),
             edge: Edge::Bottom,
@@ -231,6 +235,11 @@ impl Ui {
         scale(v, self.dpi)
     }
 
+    /// Wie `s`, aber ohne Rundung auf ganze Pixel.
+    fn sf(&self, v: f32) -> f32 {
+        v * self.dpi as f32 / 96.0
+    }
+
     pub fn recreate_brush(&mut self) {
         unsafe {
             if !self.edit_brush.is_invalid() {
@@ -243,11 +252,13 @@ impl Ui {
     fn create_gdi(&mut self) {
         self.free_gdi();
         self.fonts = Some(Fonts::new(self.dpi));
+        self.gdiplus = Gdiplus::start();
         self.edit_brush = unsafe { CreateSolidBrush(self.pal.edit_bg) };
     }
 
     fn free_gdi(&mut self) {
         self.fonts = None;
+        self.gdiplus = None;
         if !self.edit_brush.is_invalid() {
             unsafe {
                 let _ = DeleteObject(self.edit_brush.into());
@@ -424,199 +435,65 @@ fn apply(a: &mut App, mon: usize, part: Part, v: u32) {
 
 // ───────────────────────────── Zeichnen ─────────────────────────────
 
-struct Painter {
-    dc: HDC,
-}
-
-impl Painter {
-    fn fill(&self, r: RECT, c: COLORREF) {
-        unsafe {
-            let b = CreateSolidBrush(c);
-            FillRect(self.dc, &r, b);
-            let _ = DeleteObject(b.into());
-        }
-    }
-
-    fn round(&self, r: RECT, radius: i32, fill: COLORREF, border: Option<COLORREF>) {
-        unsafe {
-            let brush = CreateSolidBrush(fill);
-            let pen = CreatePen(PS_SOLID, 1, border.unwrap_or(fill));
-            let ob = SelectObject(self.dc, brush.into());
-            let op = SelectObject(self.dc, pen.into());
-            let _ = RoundRect(self.dc, r.left, r.top, r.right, r.bottom, radius, radius);
-            SelectObject(self.dc, ob);
-            SelectObject(self.dc, op);
-            let _ = DeleteObject(brush.into());
-            let _ = DeleteObject(pen.into());
-        }
-    }
-
-    /// Umriss-Formen mit dem Stift `c`/`width`, ohne Füllung.
-    fn with_pen(&self, c: COLORREF, width: i32, f: impl FnOnce(HDC)) {
-        unsafe {
-            let pen = CreatePen(PS_SOLID, width.max(1), c);
-            let op = SelectObject(self.dc, pen.into());
-            let ob = SelectObject(self.dc, GetStockObject(NULL_BRUSH));
-            f(self.dc);
-            SelectObject(self.dc, op);
-            SelectObject(self.dc, ob);
-            let _ = DeleteObject(pen.into());
-        }
-    }
-
-    fn line(&self, x0: i32, y0: i32, x1: i32, y1: i32, c: COLORREF, width: i32) {
-        self.with_pen(c, width, |dc| unsafe {
-            let _ = MoveToEx(dc, x0, y0, None);
-            let _ = LineTo(dc, x1, y1);
-        });
-    }
-
-    fn polygon(&self, pts: &[POINT], c: COLORREF) {
-        unsafe {
-            let brush = CreateSolidBrush(c);
-            let pen = CreatePen(PS_SOLID, 1, c);
-            let ob = SelectObject(self.dc, brush.into());
-            let op = SelectObject(self.dc, pen.into());
-            let _ = Polygon(self.dc, pts);
-            SelectObject(self.dc, ob);
-            SelectObject(self.dc, op);
-            let _ = DeleteObject(brush.into());
-            let _ = DeleteObject(pen.into());
-        }
-    }
-
-    fn text(&self, s: &str, mut r: RECT, font: HFONT, c: COLORREF, flags: DRAW_TEXT_FORMAT) {
-        let mut buf: Vec<u16> = s.encode_utf16().collect();
-        unsafe {
-            let of = SelectObject(self.dc, font.into());
-            SetTextColor(self.dc, c);
-            DrawTextW(
-                self.dc,
-                &mut buf,
-                &mut r,
-                flags | DT_SINGLELINE | DT_NOPREFIX,
-            );
-            SelectObject(self.dc, of);
-        }
-    }
+/// Mittelpunkt eines Rechtecks.
+fn center(r: RECT) -> (f32, f32) {
+    (
+        (r.left + r.right) as f32 / 2.0,
+        (r.top + r.bottom) as f32 / 2.0,
+    )
 }
 
 /// Ketten-Symbol: geschlossen (gekoppelt) oder offen.
 fn draw_link(p: &Painter, ui: &Ui, r: RECT, linked: bool, c: COLORREF) {
-    let s = |v| ui.s(v);
-    let (cx, cy) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
-    let pw = s(2).max(1);
-    let gap = if linked { 0 } else { s(2) };
-    p.with_pen(c, pw, |dc| unsafe {
-        let _ = RoundRect(
-            dc,
-            cx - s(8) - gap,
-            cy - s(4),
-            cx + s(1) - gap,
-            cy + s(4),
-            s(7),
-            s(7),
-        );
-        let _ = RoundRect(
-            dc,
-            cx - s(1) + gap,
-            cy - s(4),
-            cx + s(8) + gap,
-            cy + s(4),
-            s(7),
-            s(7),
-        );
-    });
+    let s = |v| ui.sf(v);
+    let (cx, cy) = center(r);
+    let pw = s(1.5);
+    let gap = if linked { 0.0 } else { s(1.5) };
+    for side in [-1.0, 1.0] {
+        let mid = cx + side * (s(4.0) + gap);
+        p.round_outline(RectF32::around(mid, cy, s(4.0), s(3.25)), s(6.5), c, pw);
+    }
     if linked {
-        p.line(cx - s(3), cy, cx + s(3), cy, c, pw);
+        p.line(cx - s(3.0), cy, cx + s(3.0), cy, c, pw);
     }
 }
 
 /// Bereichs-Symbol: |↔|
 fn draw_range_icon(p: &Painter, ui: &Ui, r: RECT, c: COLORREF) {
-    let s = |v| ui.s(v);
-    let (cx, cy) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
-    let pw = s(2).max(1);
-    p.line(cx - s(7), cy - s(5), cx - s(7), cy + s(5), c, pw);
-    p.line(cx + s(7), cy - s(5), cx + s(7), cy + s(5), c, pw);
-    p.line(cx - s(4), cy, cx + s(4), cy, c, pw.max(1) / 2 + 1);
-    p.polygon(
-        &[
-            POINT {
-                x: cx - s(5),
-                y: cy,
-            },
-            POINT {
-                x: cx - s(2),
-                y: cy - s(3),
-            },
-            POINT {
-                x: cx - s(2),
-                y: cy + s(3),
-            },
-        ],
-        c,
-    );
-    p.polygon(
-        &[
-            POINT {
-                x: cx + s(5),
-                y: cy,
-            },
-            POINT {
-                x: cx + s(2),
-                y: cy - s(3),
-            },
-            POINT {
-                x: cx + s(2),
-                y: cy + s(3),
-            },
-        ],
-        c,
-    );
+    let s = |v| ui.sf(v);
+    let (cx, cy) = center(r);
+    let pw = s(1.5);
+    p.line(cx - s(3.0), cy, cx + s(3.0), cy, c, pw);
+    for side in [-1.0, 1.0] {
+        let x = |v: f32| cx + side * s(v);
+        p.line(x(7.5), cy - s(5.0), x(7.5), cy + s(5.0), c, pw);
+        p.polygon(
+            &[(x(5.5), cy), (x(2.25), cy - s(3.0)), (x(2.25), cy + s(3.0))],
+            c,
+        );
+    }
 }
 
 fn draw_sun(p: &Painter, ui: &Ui, cx: i32, cy: i32, c: COLORREF) {
-    let s = |v| ui.s(v);
-    p.round(
-        rect(cx - s(3), cy - s(3), cx + s(4), cy + s(4)),
-        s(7),
-        c,
-        None,
-    );
+    let s = |v| ui.sf(v);
+    let (cx, cy) = (cx as f32, cy as f32);
+    p.round(RectF32::around(cx, cy, s(3.5), s(3.5)), s(7.0), c, None);
     for k in 0..8 {
-        let a = k as f64 * std::f64::consts::FRAC_PI_4;
-        let (dx, dy) = (a.cos(), a.sin());
-        let (r0, r1) = (s(6) as f64, s(8) as f64);
+        let (dy, dx) = (k as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+        let (r0, r1) = (s(6.0), s(7.75));
         p.line(
-            cx + (dx * r0).round() as i32,
-            cy + (dy * r0).round() as i32,
-            cx + (dx * r1).round() as i32,
-            cy + (dy * r1).round() as i32,
+            cx + dx * r0,
+            cy + dy * r0,
+            cx + dx * r1,
+            cy + dy * r1,
             c,
-            1,
+            s(1.25),
         );
     }
 }
 
 fn draw_contrast_glyph(p: &Painter, ui: &Ui, cx: i32, cy: i32, c: COLORREF) {
-    let s = |v| ui.s(v);
-    let (l, t, r, b) = (cx - s(6), cy - s(6), cx + s(6), cy + s(6));
-    p.with_pen(c, 1, |dc| unsafe {
-        let _ = Ellipse(dc, l, t, r, b);
-    });
-    unsafe {
-        let brush = CreateSolidBrush(c);
-        let pen = CreatePen(PS_SOLID, 1, c);
-        let ob = SelectObject(p.dc, brush.into());
-        let op = SelectObject(p.dc, pen.into());
-        // Linke Hälfte gefüllt (gegen den Uhrzeigersinn von oben nach unten).
-        let _ = Pie(p.dc, l, t, r, b, cx, t, cx, b);
-        SelectObject(p.dc, ob);
-        SelectObject(p.dc, op);
-        let _ = DeleteObject(brush.into());
-        let _ = DeleteObject(pen.into());
-    }
+    p.half_circle(cx as f32, cy as f32, ui.sf(5.75), c, ui.sf(1.25));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -632,35 +509,26 @@ fn draw_slider(
     let s = |x| ui.s(x);
     let pal = &ui.pal;
     let th = s(4).max(2);
+    let d = th as f32;
     let (top, bot) = (t.cy - th / 2, t.cy - th / 2 + th);
-    p.round(rect(t.x0, top, t.x1, bot), th, pal.track_dim, None);
+    p.round(rect(t.x0, top, t.x1, bot), d, pal.track_dim, None);
     let r = range.unwrap_or_default();
     p.round(
         rect(t.x_of(r.min), top, t.x_of(r.max), bot),
-        th,
+        d,
         pal.track,
         None,
     );
     let xv = t.x_of(v);
-    p.round(
-        rect(t.x0, top, xv.max(t.x0 + th), bot),
-        th,
-        pal.accent,
-        None,
-    );
+    p.round(rect(t.x0, top, xv.max(t.x0 + th), bot), d, pal.accent, None);
     if show_handles {
         for x in [t.x_of(r.min), t.x_of(r.max)] {
+            let (x, y) = (x as f32, t.cy as f32);
             p.polygon(
                 &[
-                    POINT { x, y: t.cy + s(5) },
-                    POINT {
-                        x: x - s(6),
-                        y: t.cy + s(13),
-                    },
-                    POINT {
-                        x: x + s(6),
-                        y: t.cy + s(13),
-                    },
+                    (x, y + ui.sf(5.0)),
+                    (x - ui.sf(6.0), y + ui.sf(13.0)),
+                    (x + ui.sf(6.0), y + ui.sf(13.0)),
                 ],
                 pal.text,
             );
@@ -674,9 +542,9 @@ fn draw_slider(
             xv - tw / 2 + tw,
             t.cy - tht / 2 + tht,
         ),
-        s(5),
+        ui.sf(5.0),
         pal.accent,
-        Some(pal.thumb_border),
+        Some((pal.thumb_border, ui.sf(1.0))),
     );
 }
 
@@ -692,7 +560,7 @@ fn paint(hwnd: HWND) {
         let old = SelectObject(mem, bmp.into());
         SetBkMode(mem, TRANSPARENT);
 
-        with_app(|a| draw(a, &Painter { dc: mem }, rc));
+        with_app(|a| draw(a, &Painter::new(mem, a.ui.gdiplus.as_ref()), rc));
 
         let _ = BitBlt(hdc, 0, 0, w, h, Some(mem), 0, 0, SRCCOPY);
         SelectObject(mem, old);
@@ -723,14 +591,14 @@ fn draw(a: &App, p: &Painter, rc: RECT) {
             rect(s(PAD), s(14), w - s(PAD), s(42)),
             fonts.name,
             pal.text,
-            DT_LEFT | DT_VCENTER,
+            false,
         );
         p.text(
             "Externe Monitore: DDC/CI im Monitormenü aktivieren.",
             rect(s(PAD), s(42), w - s(PAD), s(66)),
             fonts.small,
             pal.dim,
-            DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS,
+            false,
         );
         return;
     }
@@ -739,13 +607,7 @@ fn draw(a: &App, p: &Painter, rc: RECT) {
         let m = &a.monitors[r.mon];
         let editing = ui.editing.as_ref().is_some_and(|(id, _)| *id == m.id);
         if !editing {
-            p.text(
-                &a.name(r.mon),
-                r.name,
-                fonts.name,
-                pal.text,
-                DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS,
-            );
+            p.text(&a.name(r.mon), r.name, fonts.name, pal.text, false);
         }
 
         let linked = a.linked(r.mon);
@@ -759,7 +621,7 @@ fn draw(a: &App, p: &Painter, rc: RECT) {
                     icon_rect.right - s(2),
                     icon_rect.bottom - s(1),
                 );
-                p.round(ir, s(8), pal.hover, None);
+                p.round(ir, ui.sf(8.0), pal.hover, None);
             }
         }
         draw_link(
@@ -800,20 +662,14 @@ fn draw(a: &App, p: &Painter, rc: RECT) {
             value_rect(&r.bright),
             fonts.value,
             color,
-            DT_RIGHT | DT_VCENTER,
+            true,
         );
 
         // Kontrast
         if let (Some(t), Some(c)) = (&r.contrast, m.contrast) {
             draw_contrast_glyph(p, ui, s(PAD) + s(GLYPH_W) / 2 - s(2), t.cy, pal.dim);
             draw_slider(p, ui, t, c, None, false, true);
-            p.text(
-                &c.to_string(),
-                value_rect(t),
-                fonts.small,
-                pal.dim,
-                DT_RIGHT | DT_VCENTER,
-            );
+            p.text(&c.to_string(), value_rect(t), fonts.small, pal.dim, true);
         }
     }
 }

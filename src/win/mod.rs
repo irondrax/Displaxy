@@ -2,6 +2,7 @@
 
 mod autostart;
 mod flyout;
+mod gfx;
 mod monitors;
 mod tray;
 mod util;
