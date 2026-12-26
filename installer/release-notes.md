@@ -26,4 +26,5 @@ Koppeln, Namen, Kontrast) über „Displaxy“ im App-Menü. Unter KDE Plasma do
 - Helligkeit aller Bildschirme in einem Fenster (extern über DDC/CI, Laptop-Bildschirm über Windows)
 - Bildschirme koppeln – der Helligkeitsregler von Windows, GNOME oder KDE steuert dann alle gekoppelten Monitore mit
 - Eigener Min/Max-Bereich pro Bildschirm
+- Monitore ohne DDC/CI unter Windows per Software abdunkeln
 - Kontrastregler, Umbenennen, Autostart, helles/dunkles Design

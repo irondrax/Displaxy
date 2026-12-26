@@ -1,6 +1,6 @@
-# Bau: rpmbuild -bb --define "pkgver 0.1.3" packaging/fedora/displaxy.spec
+# Bau: rpmbuild -bb --define "pkgver 0.1.4" packaging/fedora/displaxy.spec
 #      (Quellarchiv displaxy-<version>.tar.gz in ~/rpmbuild/SOURCES)
-%{!?pkgver:%global pkgver 0.1.3}
+%{!?pkgver:%global pkgver 0.1.4}
 # Rust-Binärdateien sind bereits gestrippt.
 %global debug_package %{nil}
 
@@ -48,6 +48,9 @@ cargo build --release --locked --features gui --bin displaxyd --bin displaxy-set
 %{_prefix}/lib/modules-load.d/displaxy.conf
 
 %changelog
+* Sat Dec 26 2026 Displaxy <noreply@github.com> - 0.1.4-1
+- Grund und Abhilfe anzeigen, wenn ein externer Monitor nicht steuerbar ist
+
 * Wed Dec 23 2026 Displaxy <noreply@github.com> - 0.1.3-1
 - Externe Monitore nach dem Ruhezustand automatisch wiederfinden
 
