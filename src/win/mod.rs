@@ -1,6 +1,7 @@
 //! Windows-Teil: App-Zustand, unsichtbares Hauptfenster, Tray-Menü und Ereignisse.
 
 mod autostart;
+mod dim;
 mod flyout;
 mod gfx;
 mod monitors;
@@ -68,6 +69,8 @@ pub fn hinstance() -> HINSTANCE {
 pub enum Ctrl {
     Ddc(worker::DdcWorker),
     Wmi,
+    /// Kein DDC/CI: Bild per Software abdunkeln.
+    Soft(dim::Dim),
     /// Vorschau-Modus (`--demo`): keine Hardware.
     Demo,
 }
@@ -76,6 +79,8 @@ pub struct Monitor {
     pub id: String,
     pub default_name: String,
     pub internal: bool,
+    /// Wird per Software abgedunkelt (kein DDC/CI).
+    pub software: bool,
     /// Steuerbar und im Flyout sichtbar.
     pub ready: bool,
     pub brightness: u32,
@@ -108,6 +113,25 @@ pub struct App {
 }
 
 impl App {
+    fn new(main: HWND, cfg: Config, cfg_path: Option<PathBuf>, demo: bool) -> App {
+        App {
+            main,
+            tray: None,
+            flyout: None,
+            ui: flyout::Ui::default(),
+            cfg,
+            cfg_path,
+            monitors: Vec::new(),
+            enum_gen: 0,
+            retry: Retry::default(),
+            wmi: None,
+            wmi_events: false,
+            echo: EchoFilter::default(),
+            last_close: None,
+            demo,
+        }
+    }
+
     fn notify(&self) -> Notify {
         Notify::new(self.main)
     }
@@ -182,8 +206,14 @@ impl App {
 
     /// Schickt einen Helligkeitswert an die Hardware (ohne Koppel-Logik).
     fn send(&mut self, i: usize, v: u32) {
-        match &self.monitors[i].ctrl {
+        match &mut self.monitors[i].ctrl {
             Ctrl::Ddc(w) => w.set_brightness(v),
+            Ctrl::Soft(d) => {
+                d.set_brightness(v);
+                let id = self.monitors[i].id.clone();
+                self.cfg.monitor_mut(&id).soft_brightness = Some(v);
+                self.schedule_save();
+            }
             Ctrl::Wmi => {
                 self.echo.record(v, Instant::now());
                 if let Some(w) = &self.wmi {
@@ -310,14 +340,14 @@ impl App {
                         w.request_read();
                     }
                 }
-                Ctrl::Demo => {}
+                Ctrl::Soft(_) | Ctrl::Demo => {}
             }
         }
     }
 
     fn on_enum(&mut self, found: Vec<Found>) {
         let notify = self.notify();
-        let old = std::mem::take(&mut self.monitors);
+        let mut old = std::mem::take(&mut self.monitors);
         let mut list = Vec::with_capacity(found.len());
         for f in found {
             if f.internal {
@@ -326,6 +356,7 @@ impl App {
                     id: f.id,
                     default_name: f.name,
                     internal: true,
+                    software: false,
                     ready: prev.is_some_and(|p| p.ready),
                     brightness: prev.map_or(50, |p| p.brightness),
                     contrast: None,
@@ -334,6 +365,10 @@ impl App {
                 });
             } else if let Some(ddc) = f.ddc {
                 let (bcur, bmax) = ddc.brightness;
+                if !self.cfg.monitor(&f.id).ddc_seen {
+                    self.cfg.monitor_mut(&f.id).ddc_seen = true;
+                    self.schedule_save();
+                }
                 // Während der Suche vom Nutzer verstellt: dessen Wert gilt.
                 let recent = old.iter().find(|m| m.id == f.id && m.user_recent());
                 let worker = worker::DdcWorker::spawn(
@@ -350,10 +385,36 @@ impl App {
                     id: f.id,
                     default_name: f.name,
                     internal: false,
+                    software: false,
                     ready: true,
                     brightness: recent.map_or(raw_to_percent(bcur, bmax), |m| m.brightness),
                     contrast: ddc.contrast.map(|(c, m)| raw_to_percent(c, m)),
                     ctrl: Ctrl::Ddc(worker),
+                    last_user: None,
+                });
+            } else {
+                let cfg = self.cfg.monitor(&f.id);
+                if cfg.ddc_seen {
+                    continue; // antwortet nur gerade nicht (z. B. nach dem Aufwachen)
+                }
+                // Vorhandenes Fenster weiterverwenden, damit nichts flackert.
+                let prev = old.iter().position(|m| m.id == f.id);
+                let mut dim = match prev.map(|k| old.remove(k).ctrl) {
+                    Some(Ctrl::Soft(d)) => d,
+                    _ => dim::Dim::new(f.area),
+                };
+                let brightness = cfg.range().clamp(cfg.soft_brightness.unwrap_or(100));
+                dim.set_area(f.area);
+                dim.set_brightness(brightness);
+                list.push(Monitor {
+                    id: f.id,
+                    default_name: f.name,
+                    internal: false,
+                    software: true,
+                    ready: true,
+                    brightness,
+                    contrast: None,
+                    ctrl: Ctrl::Soft(dim),
                     last_user: None,
                 });
             }
@@ -453,6 +514,7 @@ impl App {
             id: id.into(),
             default_name: name.into(),
             internal,
+            software: id == "demo-4",
             ready: true,
             brightness: b,
             contrast: c,
@@ -463,6 +525,7 @@ impl App {
             demo("demo-1", "Integrierter Bildschirm", true, 47, None),
             demo("demo-2", "ASM-156FC", false, 20, Some(50)),
             demo("demo-3", "DELL U2723QE", false, 60, Some(75)),
+            demo("demo-4", "5-Zoll-Touch", false, 80, None),
         ];
         self.cfg.show_contrast = true;
         self.cfg.monitor_mut("demo-1").linked = true;
@@ -870,24 +933,7 @@ pub fn run() {
         let cfg = cfg_path.as_deref().map(Config::load).unwrap_or_default();
         autostart::refresh_path();
 
-        APP.with(|c| {
-            *c.borrow_mut() = Some(App {
-                main,
-                tray: None,
-                flyout: None,
-                ui: flyout::Ui::default(),
-                cfg,
-                cfg_path,
-                monitors: Vec::new(),
-                enum_gen: 0,
-                retry: Retry::default(),
-                wmi: None,
-                wmi_events: false,
-                echo: EchoFilter::default(),
-                last_close: None,
-                demo,
-            })
-        });
+        APP.with(|c| *c.borrow_mut() = Some(App::new(main, cfg, cfg_path, demo)));
         with_app(|a| a.tray = Some(Tray::new(main)));
         if demo {
             with_app(|a| a.load_demo());
@@ -905,5 +951,60 @@ pub fn run() {
 
         // Aufräumen: Worker beenden, Handles freigeben.
         APP.with(|c| c.borrow_mut().take());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::Foundation::RECT;
+
+    fn found(ddc: bool) -> Vec<Found> {
+        vec![Found {
+            id: "touch".into(),
+            name: "Touch".into(),
+            internal: false,
+            area: RECT {
+                left: 0,
+                top: 0,
+                right: 80,
+                bottom: 48,
+            },
+            ddc: ddc.then(|| monitors::Ddc {
+                handle: monitors::PhysHandle(0),
+                brightness: (30, 100),
+                contrast: None,
+            }),
+        }]
+    }
+
+    fn window(a: &App) -> Option<HWND> {
+        match &a.monitors[0].ctrl {
+            Ctrl::Soft(d) => d.window(),
+            _ => panic!("kein Software-Monitor"),
+        }
+    }
+
+    #[test]
+    fn monitor_without_ddc_is_dimmed_until_ddc_answers() {
+        let mut a = App::new(HWND::default(), Config::default(), None, false);
+        a.on_enum(found(false));
+        assert!(a.monitors[0].software && window(&a).is_none());
+        assert_eq!(a.monitors[0].brightness, 100);
+
+        a.set_brightness(0, 40);
+        let w = window(&a);
+        assert!(w.is_some());
+        // Erneute Suche: gleicher Wert, gleiches Fenster.
+        a.on_enum(found(false));
+        assert_eq!((a.monitors[0].brightness, window(&a)), (40, w));
+
+        // DDC/CI antwortet doch → echte Steuerung, Abdunklung weg.
+        a.on_enum(found(true));
+        assert!(matches!(a.monitors[0].ctrl, Ctrl::Ddc(_)));
+        assert!(!unsafe { IsWindow(w) }.as_bool());
+        // Danach nur kurz stumm → nicht per Software abdunkeln.
+        a.on_enum(found(false));
+        assert!(a.monitors.is_empty());
     }
 }

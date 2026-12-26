@@ -58,6 +58,13 @@ impl Range {
 }
 
 /// Rohwert eines Monitors (0..=raw_max) → Prozent.
+/// Deckkraft der Software-Abdunklung: 100 % → 0, 0 % → 85 %, damit der Bildschirm nie
+/// ganz schwarz wird.
+pub fn dim_alpha(percent: u32) -> u8 {
+    const DARKEST: u32 = 217; // 85 % von 255
+    ((MAX - percent.min(MAX)) * DARKEST / MAX) as u8
+}
+
 pub fn raw_to_percent(raw: u32, raw_max: u32) -> u32 {
     if raw_max == 0 {
         return 0;
@@ -169,6 +176,14 @@ impl EchoFilter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dim_alpha_never_reaches_black() {
+        assert_eq!(dim_alpha(100), 0);
+        assert_eq!(dim_alpha(200), 0);
+        assert_eq!(dim_alpha(50), 108);
+        assert_eq!(dim_alpha(0), 217);
+    }
 
     #[test]
     fn retry_is_bounded_and_resets() {

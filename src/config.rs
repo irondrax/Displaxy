@@ -15,6 +15,12 @@ pub struct MonitorSettings {
     pub range_max: u32,
     /// Teil der Koppel-Gruppe.
     pub linked: bool,
+    /// Zuletzt eingestellter Wert der Software-Abdunklung (nur Windows).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub soft_brightness: Option<u32>,
+    /// Hat schon einmal auf DDC/CI geantwortet → nie per Software abdunkeln (nur Windows).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub ddc_seen: bool,
 }
 
 impl Default for MonitorSettings {
@@ -24,6 +30,8 @@ impl Default for MonitorSettings {
             range_min: 0,
             range_max: MAX,
             linked: false,
+            soft_brightness: None,
+            ddc_seen: false,
         }
     }
 }
@@ -116,6 +124,7 @@ impl Config {
         for m in self.monitors.values_mut() {
             let r = m.range();
             m.set_range(r);
+            m.soft_brightness = m.soft_brightness.map(|b| b.min(MAX));
             if m.name.as_deref().is_some_and(|n| n.trim().is_empty()) {
                 m.name = None;
             }
@@ -151,6 +160,8 @@ mod tests {
             let m = c.monitor_mut(r"\\?\DISPLAY#ABC#1");
             m.name = Some("Links".into());
             m.linked = true;
+            m.soft_brightness = Some(40);
+            m.ddc_seen = true;
             m.set_range(Range::new(10, 70));
         }
         c.save(&path).unwrap();
@@ -168,7 +179,8 @@ mod tests {
         let m = c.monitor("x");
         assert_eq!(m.range(), Range::new(10, 90));
         assert_eq!(m.name, None);
-        assert!(!m.linked);
+        assert!(!m.linked && !m.ddc_seen);
+        assert_eq!(m.soft_brightness, None);
 
         // Kaputte Datei → Standardwerte.
         std::fs::write(&path, b"{kaputt").unwrap();

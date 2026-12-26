@@ -607,7 +607,13 @@ fn draw(a: &App, p: &Painter, rc: RECT) {
         let m = &a.monitors[r.mon];
         let editing = ui.editing.as_ref().is_some_and(|(id, _)| *id == m.id);
         if !editing {
-            p.text(&a.name(r.mon), r.name, fonts.name, pal.text, false);
+            let mut name = r.name;
+            if m.software {
+                // Kein DDC/CI: Hinweis rechts neben dem Namen.
+                p.text("Software", name, fonts.small, pal.dim, true);
+                name.right -= s(58);
+            }
+            p.text(&a.name(r.mon), name, fonts.name, pal.text, false);
         }
 
         let linked = a.linked(r.mon);

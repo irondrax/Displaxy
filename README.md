@@ -68,6 +68,10 @@ Einstellungen liegen in `%APPDATA%\Displaxy\config.json`.
 - Windows 10 (1903+) oder Windows 11.
 - Für externe Monitore muss **DDC/CI** im Menü des Monitors aktiviert sein. Manche Docks/Adapter
   (v. a. USB-Grafik/DisplayLink) leiten DDC/CI nicht weiter.
+- **Monitore ohne DDC/CI** (z. B. viele kleine Touch-Displays) dunkelt Displaxy unter Windows per
+  Software ab; sie tragen im Fenster den Zusatz „Software“. Grenzen: Das Bild wird nur dunkler, als
+  es am Gerät eingestellt ist, es spart keinen Strom, der Mauszeiger bleibt hell, und über Programmen
+  im exklusiven Vollbild wirkt es nicht. Bei duplizierter Anzeige gibt es diese Abdunklung nicht.
 
 ## Linux
 
@@ -206,6 +210,7 @@ Displaxy.exe --demo
 | `src/win/mod.rs` | App-Zustand, Hauptfenster, Tray-Menü, Ereignisse |
 | `src/win/flyout.rs` | Regler-Fenster (Zeichnen, Maus/Tastatur, Umbenennen) |
 | `src/win/monitors.rs` | Erkennung (DisplayConfig + DDC/CI-Handles) |
+| `src/win/dim.rs` | Software-Abdunklung für Monitore ohne DDC/CI |
 | `src/win/worker.rs` | DDC/CI-Worker-Threads |
 | `src/win/wmi.rs` | Laptop-Bildschirm über WMI inkl. Ereignis-Listener |
 | `src/win/tray.rs` | Tray-Icon (zur Laufzeit gezeichnet) |

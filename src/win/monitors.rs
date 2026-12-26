@@ -26,7 +26,7 @@ pub const VCP_BRIGHTNESS: u8 = 0x10;
 pub const VCP_CONTRAST: u8 = 0x12;
 
 /// Handle eines physischen Monitors (DDC/CI). Wird beim Drop freigegeben.
-pub struct PhysHandle(isize);
+pub struct PhysHandle(pub(super) isize);
 
 // SAFETY: Physische Monitor-Handles dürfen aus jedem Thread benutzt werden;
 // wir benutzen jedes Handle nur aus genau einem Thread gleichzeitig.
@@ -80,9 +80,9 @@ pub struct Found {
     pub id: String,
     pub name: String,
     pub internal: bool,
-    /// Position auf dem Desktop (zum Sortieren).
-    pub pos: (i32, i32),
-    /// Nur bei externen Monitoren mit DDC/CI.
+    /// Fläche auf dem Desktop.
+    pub area: RECT,
+    /// Nur bei externen Monitoren mit DDC/CI; sonst bleibt die Software-Abdunklung.
     pub ddc: Option<Ddc>,
 }
 
@@ -192,10 +192,7 @@ pub fn enumerate() -> (Vec<Found>, bool) {
             continue;
         }
         let device = from_wide(&info.szDevice);
-        let pos = (
-            info.monitorInfo.rcMonitor.left,
-            info.monitorInfo.rcMonitor.top,
-        );
+        let area = info.monitorInfo.rcMonitor;
 
         let mut physical: Vec<PHYSICAL_MONITOR> = Vec::new();
         let mut count = 0u32;
@@ -249,35 +246,38 @@ pub fn enumerate() -> (Vec<Found>, bool) {
                         id,
                         name,
                         internal: true,
-                        pos,
+                        area,
                         ddc: None,
                     });
                 }
                 continue;
             }
-            let Some((handle, _)) = phys else {
+            let ddc = phys.and_then(|(handle, _)| {
+                let brightness = handle.get_vcp(VCP_BRIGHTNESS)?;
+                let contrast = handle.get_vcp(VCP_CONTRAST);
+                Some(Ddc {
+                    handle,
+                    brightness,
+                    contrast,
+                })
+            });
+            if ddc.is_none() {
                 silent = true;
-                continue;
-            };
-            let Some(brightness) = handle.get_vcp(VCP_BRIGHTNESS) else {
-                silent = true;
-                continue;
-            };
-            let contrast = handle.get_vcp(VCP_CONTRAST);
+                // Dupliziert: Abdunkeln träfe auch die anderen Bildschirme.
+                if n > 1 {
+                    continue;
+                }
+            }
             found.push(Found {
                 id,
                 name,
                 internal: false,
-                pos,
-                ddc: Some(Ddc {
-                    handle,
-                    brightness,
-                    contrast,
-                }),
+                area,
+                ddc,
             });
         }
     }
     // Nach Anordnung sortieren: von links nach rechts, dann von oben nach unten.
-    found.sort_by_key(|f| f.pos);
+    found.sort_by_key(|f| (f.area.left, f.area.top));
     (found, silent)
 }
