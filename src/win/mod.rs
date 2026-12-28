@@ -70,10 +70,10 @@ pub fn hinstance() -> HINSTANCE {
 pub enum Ctrl {
     Ddc(worker::DdcWorker),
     Wmi,
-    /// Kein DDC/CI, aber Beleuchtung über USB steuerbar; unten hilft die Abdunklung nach.
-    Usb(usb::UsbWorker, dim::Dim),
+    /// Kein DDC/CI, aber Beleuchtung über USB steuerbar.
+    Usb(usb::UsbWorker),
     /// Kein DDC/CI: Bild per Software abdunkeln.
-    Soft(dim::Dim),
+    Soft,
     /// Vorschau-Modus (`--demo`): keine Hardware.
     Demo,
 }
@@ -89,6 +89,8 @@ pub struct Monitor {
     pub brightness: u32,
     pub contrast: Option<u32>,
     pub ctrl: Ctrl,
+    /// Software-Abdunklung; `None`, wenn nicht möglich (duplizierte Anzeige, Vorschau).
+    dim: Option<dim::Dim>,
     pub last_user: Option<Instant>,
 }
 
@@ -180,6 +182,42 @@ impl App {
             .collect()
     }
 
+    /// Ist „Extra dunkel“ für den Monitor an? `None`, wenn es dort nicht geht.
+    pub fn extra_dark(&self, i: usize) -> Option<bool> {
+        let m = &self.monitors[i];
+        if m.dim.is_none() || matches!(m.ctrl, Ctrl::Soft) {
+            return None;
+        }
+        let default = matches!(m.ctrl, Ctrl::Usb(_));
+        Some(self.cfg.monitor(&m.id).extra_dark.unwrap_or(default))
+    }
+
+    pub fn toggle_extra_dark(&mut self, i: usize) {
+        if let Some(on) = self.extra_dark(i) {
+            let id = self.monitors[i].id.clone();
+            self.cfg.monitor_mut(&id).extra_dark = Some(!on);
+            self.schedule_save();
+            self.changed();
+        }
+    }
+
+    /// Nach geänderten Werten: Abdunklung nachführen und Flyout neu zeichnen.
+    fn changed(&mut self) {
+        for i in 0..self.monitors.len() {
+            let extra = self.extra_dark(i) == Some(true);
+            let m = &mut self.monitors[i];
+            let percent = match m.ctrl {
+                Ctrl::Soft => m.brightness,
+                _ if extra && m.ready => assist_dim(m.brightness),
+                _ => 100,
+            };
+            if let Some(d) = &mut m.dim {
+                d.set_brightness(percent);
+            }
+        }
+        self.invalidate();
+    }
+
     pub fn invalidate(&self) {
         if let Some(f) = self.flyout {
             unsafe {
@@ -209,17 +247,15 @@ impl App {
 
     /// Schickt einen Helligkeitswert an die Hardware (ohne Koppel-Logik).
     fn send(&mut self, i: usize, v: u32) {
-        match &mut self.monitors[i].ctrl {
+        match &self.monitors[i].ctrl {
             Ctrl::Ddc(w) => w.set_brightness(v),
-            Ctrl::Usb(w, d) => {
+            Ctrl::Usb(w) => {
                 w.set_brightness(v);
-                d.set_brightness(assist_dim(v));
                 let id = self.monitors[i].id.clone();
                 self.cfg.monitor_mut(&id).usb_brightness = Some(v);
                 self.schedule_save();
             }
-            Ctrl::Soft(d) => {
-                d.set_brightness(v);
+            Ctrl::Soft => {
                 let id = self.monitors[i].id.clone();
                 self.cfg.monitor_mut(&id).soft_brightness = Some(v);
                 self.schedule_save();
@@ -252,7 +288,7 @@ impl App {
                 self.send(j, t);
             }
         }
-        self.invalidate();
+        self.changed();
     }
 
     pub fn set_contrast(&mut self, i: usize, v: u32) {
@@ -265,7 +301,7 @@ impl App {
         if let Ctrl::Ddc(w) = &m.ctrl {
             w.set_contrast(v.min(100));
         }
-        self.invalidate();
+        self.changed();
     }
 
     /// Alle gekoppelten Monitore auf den Gruppenwert bringen. Mit `anchor` wird der
@@ -285,7 +321,7 @@ impl App {
                 self.send(j, t);
             }
         }
-        self.invalidate();
+        self.changed();
     }
 
     pub fn toggle_link(&mut self, i: usize) {
@@ -309,7 +345,7 @@ impl App {
             }
         }
         self.schedule_save();
-        self.invalidate();
+        self.changed();
     }
 
     pub fn set_range(&mut self, i: usize, r: Range) {
@@ -330,14 +366,14 @@ impl App {
             self.send(i, target);
         }
         self.schedule_save();
-        self.invalidate();
+        self.changed();
     }
 
     pub fn rename(&mut self, id: &str, name: Option<String>) {
         let name = name.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
         self.cfg.monitor_mut(id).name = name;
         self.schedule_save();
-        self.invalidate();
+        self.changed();
     }
 
     /// Aktuelle Werte im Hintergrund neu einlesen (z. B. am Monitor per OSD geändert).
@@ -350,7 +386,7 @@ impl App {
                         w.request_read();
                     }
                 }
-                Ctrl::Usb(..) | Ctrl::Soft(_) | Ctrl::Demo => {}
+                Ctrl::Usb(_) | Ctrl::Soft | Ctrl::Demo => {}
             }
         }
     }
@@ -366,8 +402,21 @@ impl App {
         let mut usb = (usb.len() == 1 && without_ddc == 1)
             .then(|| usb.pop())
             .flatten();
+        // Vorhandene Abdunklung weiterverwenden, damit nichts flackert.
+        let mut dims: Vec<Option<dim::Dim>> = found
+            .iter()
+            .map(|f| {
+                let prev = old.iter_mut().find(|m| m.id == f.id);
+                let mut d = prev
+                    .and_then(|m| m.dim.take())
+                    .unwrap_or_else(|| dim::Dim::new(f.area));
+                d.set_area(f.area);
+                (!f.shared).then_some(d)
+            })
+            .collect();
         let mut list = Vec::with_capacity(found.len());
-        for f in found {
+        for (k, f) in found.into_iter().enumerate() {
+            let dim = dims[k].take();
             if f.internal {
                 let prev = old.iter().find(|m| m.internal && m.id == f.id);
                 list.push(Monitor {
@@ -379,6 +428,7 @@ impl App {
                     brightness: prev.map_or(50, |p| p.brightness),
                     contrast: None,
                     ctrl: Ctrl::Wmi,
+                    dim,
                     last_user: None,
                 });
             } else if let Some(ddc) = f.ddc {
@@ -408,6 +458,7 @@ impl App {
                     brightness: recent.map_or(raw_to_percent(bcur, bmax), |m| m.brightness),
                     contrast: ddc.contrast.map(|(c, m)| raw_to_percent(c, m)),
                     ctrl: Ctrl::Ddc(worker),
+                    dim,
                     last_user: None,
                 });
             } else {
@@ -415,13 +466,6 @@ impl App {
                 if cfg.ddc_seen {
                     continue; // antwortet nur gerade nicht (z. B. nach dem Aufwachen)
                 }
-                // Vorhandenes Fenster weiterverwenden, damit nichts flackert.
-                let prev = old.iter().position(|m| m.id == f.id);
-                let mut dim = match prev.map(|k| old.remove(k).ctrl) {
-                    Some(Ctrl::Soft(d) | Ctrl::Usb(_, d)) => d,
-                    _ => dim::Dim::new(f.area),
-                };
-                dim.set_area(f.area);
                 if let Some(display) = usb.take() {
                     let worker = usb::UsbWorker::spawn(display);
                     let brightness = cfg.range().clamp(cfg.usb_brightness.unwrap_or(100));
@@ -429,7 +473,6 @@ impl App {
                         // Das Display vergisst den Wert evtl. beim Ausschalten.
                         worker.set_brightness(brightness);
                     }
-                    dim.set_brightness(assist_dim(brightness));
                     if cfg.soft_brightness.is_some() {
                         self.cfg.monitor_mut(&f.id).soft_brightness = None;
                         self.schedule_save();
@@ -442,13 +485,13 @@ impl App {
                         ready: true,
                         brightness,
                         contrast: None,
-                        ctrl: Ctrl::Usb(worker, dim),
+                        ctrl: Ctrl::Usb(worker),
+                        dim,
                         last_user: None,
                     });
                     continue;
                 }
                 let brightness = cfg.range().clamp(cfg.soft_brightness.unwrap_or(100));
-                dim.set_brightness(brightness);
                 list.push(Monitor {
                     id: f.id,
                     default_name: f.name,
@@ -457,7 +500,8 @@ impl App {
                     ready: true,
                     brightness,
                     contrast: None,
-                    ctrl: Ctrl::Soft(dim),
+                    ctrl: Ctrl::Soft,
+                    dim,
                     last_user: None,
                 });
             }
@@ -473,6 +517,7 @@ impl App {
             w.request_read();
             // Ist der interne Bildschirm gekoppelt, wartet die Gruppe auf seinen echten Wert.
             if self.linked(i) && !self.monitors[i].ready {
+                self.changed();
                 self.relayout();
                 return;
             }
@@ -496,7 +541,7 @@ impl App {
         if r.contrast.is_some() {
             m.contrast = r.contrast;
         }
-        self.invalidate();
+        self.changed();
     }
 
     fn on_wmi_read(&mut self, v: Option<u32>) {
@@ -520,7 +565,7 @@ impl App {
                     }
                     self.relayout();
                 }
-                self.invalidate();
+                self.changed();
             }
             None => {
                 if self.monitors[i].ready {
@@ -548,7 +593,7 @@ impl App {
                 self.schedule_save();
             }
         }
-        self.invalidate();
+        self.changed();
     }
 
     /// Vorschau mit erfundenen Bildschirmen (keine Hardware-Zugriffe, nichts wird gespeichert).
@@ -562,6 +607,7 @@ impl App {
             brightness: b,
             contrast: c,
             ctrl: Ctrl::Demo,
+            dim: None,
             last_user: None,
         };
         self.monitors = vec![
@@ -1041,6 +1087,7 @@ mod tests {
                 right: 80,
                 bottom: 48,
             },
+            shared: false,
             ddc: ddc.then(|| monitors::Ddc {
                 handle: monitors::PhysHandle(0),
                 brightness: (30, 100),
@@ -1050,10 +1097,7 @@ mod tests {
     }
 
     fn window(a: &App) -> Option<HWND> {
-        match &a.monitors[0].ctrl {
-            Ctrl::Soft(d) | Ctrl::Usb(_, d) => d.window(),
-            _ => panic!("kein Software-Monitor"),
-        }
+        a.monitors[0].dim.as_ref()?.window()
     }
 
     #[test]
@@ -1092,5 +1136,29 @@ mod tests {
         // Danach nur kurz stumm → nicht per Software abdunkeln.
         a.on_enum(found(false), vec![]);
         assert!(a.monitors.is_empty());
+    }
+
+    #[test]
+    fn extra_dark_works_for_ddc_monitors() {
+        let mut a = App::new(HWND::default(), Config::default(), None, false);
+        a.on_enum(found(true), vec![]);
+        a.set_brightness(0, 20);
+        assert_eq!((a.extra_dark(0), window(&a)), (Some(false), None));
+
+        a.toggle_extra_dark(0);
+        let w = window(&a);
+        assert!(w.is_some());
+        a.set_brightness(0, 60); // obere Hälfte: nur echte Beleuchtung
+        assert!(window(&a).is_none());
+        a.set_brightness(0, 10);
+        assert!(window(&a).is_some());
+        a.toggle_extra_dark(0);
+        assert!(window(&a).is_none());
+
+        // Dupliziert: Abdunkeln träfe auch andere Bildschirme.
+        let mut f = found(true);
+        f[0].shared = true;
+        a.on_enum(f, vec![]);
+        assert_eq!(a.extra_dark(0), None);
     }
 }

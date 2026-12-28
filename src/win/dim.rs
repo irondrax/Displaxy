@@ -1,4 +1,4 @@
-//! Software-Abdunklung für Monitore ohne DDC/CI: ein schwarzes, durchsichtiges Fenster über der
+//! Software-Abdunklung (Monitore ohne DDC/CI und „Extra dunkel“): ein schwarzes, durchsichtiges Fenster über der
 //! Monitorfläche. Maus und Touch gehen hindurch; bei 100 % existiert kein Fenster.
 
 use super::hinstance;
@@ -31,6 +31,7 @@ impl Drop for Overlay {
 /// Abdunklung eines Monitors. Nur im Haupt-Thread verwenden.
 pub struct Dim {
     area: RECT,
+    alpha: u8,
     overlay: Option<Overlay>,
 }
 
@@ -125,6 +126,7 @@ impl Dim {
     pub fn new(area: RECT) -> Dim {
         Dim {
             area,
+            alpha: 0,
             overlay: None,
         }
     }
@@ -157,11 +159,13 @@ impl Dim {
         }
         let alpha = dim_alpha(percent);
         match &self.overlay {
+            Some(_) if self.alpha == alpha => {}
             Some(o) => unsafe {
                 let _ = SetLayeredWindowAttributes(o.hwnd, COLORREF(0), alpha, LWA_ALPHA);
             },
             None => self.overlay = Overlay::new(self.area, alpha),
         }
+        self.alpha = alpha;
     }
 
     #[cfg(test)]

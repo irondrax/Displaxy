@@ -82,6 +82,8 @@ pub struct Found {
     pub internal: bool,
     /// Fläche auf dem Desktop.
     pub area: RECT,
+    /// Dupliziert: Dieselbe Fläche erscheint auch auf anderen Bildschirmen.
+    pub shared: bool,
     /// Nur bei externen Monitoren mit DDC/CI; sonst bleibt die Software-Abdunklung.
     pub ddc: Option<Ddc>,
 }
@@ -247,6 +249,7 @@ pub fn enumerate() -> (Vec<Found>, bool) {
                         name,
                         internal: true,
                         area,
+                        shared: n > 1,
                         ddc: None,
                     });
                 }
@@ -273,6 +276,7 @@ pub fn enumerate() -> (Vec<Found>, bool) {
                 name,
                 internal: false,
                 area,
+                shared: n > 1,
                 ddc,
             });
         }

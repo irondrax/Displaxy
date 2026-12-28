@@ -1008,9 +1008,10 @@ const MENU_RESET_NAME: usize = 2;
 const MENU_LINK: usize = 3;
 const MENU_RANGE: usize = 4;
 const MENU_RESET_RANGE: usize = 5;
+const MENU_EXTRA_DARK: usize = 6;
 
 fn row_menu(hwnd: HWND, id: &str, pt: POINT) {
-    let Some(Some((linked, range_mode, custom, full))) = with_app(|a| {
+    let Some(Some((linked, range_mode, custom, full, extra))) = with_app(|a| {
         let i = a.index_of(id)?;
         let custom = a.cfg.monitors.get(id).is_some_and(|s| s.name.is_some());
         Some((
@@ -1018,6 +1019,7 @@ fn row_menu(hwnd: HWND, id: &str, pt: POINT) {
             a.ui.range_mode.contains(id),
             custom,
             a.range(i) == Range::default(),
+            a.extra_dark(i),
         ))
     }) else {
         return;
@@ -1047,6 +1049,12 @@ fn row_menu(hwnd: HWND, id: &str, pt: POINT) {
             MENU_RESET_RANGE,
             w!("Bereich zurücksetzen (0–100)"),
         );
+        let _ = AppendMenuW(
+            menu,
+            flag(extra == Some(true), MF_CHECKED) | flag(extra.is_none(), MF_GRAYED),
+            MENU_EXTRA_DARK,
+            w!("Extra dunkel"),
+        );
         let cmd = TrackPopupMenu(
             menu,
             TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY,
@@ -1072,6 +1080,9 @@ fn row_menu(hwnd: HWND, id: &str, pt: POINT) {
                     }
                     a.invalidate();
                 });
+            }
+            MENU_EXTRA_DARK => {
+                with_app(|a| a.index_of(id).map(|i| a.toggle_extra_dark(i)));
             }
             MENU_RESET_RANGE => {
                 with_app(|a| a.index_of(id).map(|i| a.set_range(i, Range::default())));

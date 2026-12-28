@@ -21,6 +21,10 @@ pub struct MonitorSettings {
     /// Zuletzt per USB eingestellter Wert (nicht auslesbar, nur Windows).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usb_brightness: Option<u32>,
+    /// „Extra dunkel“: untere Reglerhälfte zusätzlich per Software abdunkeln (nur Windows).
+    /// `None` = Standard (nur bei USB-gesteuerten Displays an).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extra_dark: Option<bool>,
     /// Hat schon einmal auf DDC/CI geantwortet → nie per Software abdunkeln (nur Windows).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub ddc_seen: bool,
@@ -35,6 +39,7 @@ impl Default for MonitorSettings {
             linked: false,
             soft_brightness: None,
             usb_brightness: None,
+            extra_dark: None,
             ddc_seen: false,
         }
     }
@@ -167,6 +172,7 @@ mod tests {
             m.linked = true;
             m.soft_brightness = Some(40);
             m.ddc_seen = true;
+            m.extra_dark = Some(true);
             m.set_range(Range::new(10, 70));
         }
         c.save(&path).unwrap();

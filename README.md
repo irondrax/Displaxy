@@ -71,6 +71,8 @@ Einstellungen liegen in `%APPDATA%\Displaxy\config.json`.
 - **Elecrow 5″ „Display-C“ (DLH04950B)**: Displaxy regelt unter Windows die echte
   Hintergrundbeleuchtung über das USB-Kabel (Zusatz „USB“ im Fenster). Weil sie allein nicht sehr
   dunkel wird, kommt in der unteren Reglerhälfte eine Software-Abdunklung dazu.
+- **Extra dunkel** (Windows, Rechtsklick auf einen Monitor im Fenster): dunkelt in der unteren
+  Reglerhälfte zusätzlich per Software ab. Nur beim Elecrow-Display von Anfang an eingeschaltet.
 - **Andere Monitore ohne DDC/CI** (z. B. viele kleine Touch-Displays) dunkelt Displaxy unter Windows per
   Software ab; sie tragen im Fenster den Zusatz „Software“. Grenzen: Das Bild wird nur dunkler, als
   es am Gerät eingestellt ist, es spart keinen Strom, der Mauszeiger bleibt hell, und über Programmen
@@ -172,10 +174,10 @@ Die fertige Datei liegt unter `target/release/Displaxy.exe`.
 Installer (braucht [NSIS 3](https://nsis.sourceforge.io/), unter Linux Paket `nsis`):
 
 ```bash
-cd installer && makensis -DVERSION=0.1.4 displaxy.nsi
+cd installer && makensis -DVERSION=0.1.5 displaxy.nsi
 ```
 
-Ergebnis: `target/Displaxy-Setup-0.1.4.exe`. Icon und Installer-Bild erzeugt `tools/make_icon.py`.
+Ergebnis: `target/Displaxy-Setup-0.1.5.exe`. Icon und Installer-Bild erzeugt `tools/make_icon.py`.
 
 GitHub Actions baut bei jedem Push Windows-Installer, `.rpm` und Arch-Paket (Artefakte). Wird ein
 GitHub-Release `v<Version>` (passend zu `Cargo.toml`) veröffentlicht oder ein solches Tag gepusht,
