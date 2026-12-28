@@ -7,7 +7,7 @@ use crate::logic::MAX;
 use crate::slot::Slot;
 use std::sync::Arc;
 use std::time::Duration;
-use windows::core::{GUID, HSTRING, PCWSTR};
+use windows::core::{Owned, GUID, HSTRING, PCWSTR};
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
     CM_Get_Device_Interface_ListW, CM_Get_Device_Interface_List_SizeW,
     CM_GET_DEVICE_INTERFACE_LIST_PRESENT, CR_SUCCESS,
@@ -16,7 +16,7 @@ use windows::Win32::Devices::HumanInterfaceDevice::{
     HidD_FreePreparsedData, HidD_GetHidGuid, HidD_GetPreparsedData, HidP_GetCaps, HIDP_CAPS,
     HIDP_STATUS_SUCCESS, PHIDP_PREPARSED_DATA,
 };
-use windows::Win32::Foundation::{CloseHandle, GENERIC_WRITE, HANDLE};
+use windows::Win32::Foundation::{GENERIC_WRITE, HANDLE};
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, WriteFile, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
     OPEN_EXISTING,
@@ -43,17 +43,7 @@ fn report(percent: u32, len: usize) -> Vec<u8> {
     r
 }
 
-struct File(HANDLE);
-
-impl Drop for File {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = CloseHandle(self.0);
-        }
-    }
-}
-
-fn open(path: &str, access: u32) -> Option<File> {
+fn open(path: &str, access: u32) -> Option<Owned<HANDLE>> {
     unsafe {
         CreateFileW(
             &HSTRING::from(path),
@@ -66,14 +56,14 @@ fn open(path: &str, access: u32) -> Option<File> {
         )
     }
     .ok()
-    .map(File)
+    .map(|h| unsafe { Owned::new(h) })
 }
 
 /// Länge der Ausgabe-Berichte, falls dies der Herstellerkanal ist.
-fn output_len(f: &File) -> Option<usize> {
+fn output_len(f: &Owned<HANDLE>) -> Option<usize> {
     unsafe {
         let mut data = PHIDP_PREPARSED_DATA::default();
-        if HidD_GetPreparsedData(f.0, &mut data) == 0 {
+        if HidD_GetPreparsedData(**f, &mut data) == 0 {
             return None;
         }
         let mut caps = HIDP_CAPS::default();
@@ -85,7 +75,6 @@ fn output_len(f: &File) -> Option<usize> {
 }
 
 /// Ein unterstütztes, angeschlossenes Display.
-#[derive(Clone, Debug, PartialEq)]
 pub struct UsbDisplay {
     path: String,
     len: usize,
@@ -134,8 +123,7 @@ impl UsbWorker {
                 if let Some(b) = job.brightness {
                     // Je Befehl neu öffnen: übersteht Ab- und Anstecken.
                     if let Some(f) = open(&display.path, GENERIC_WRITE.0) {
-                        let _ =
-                            unsafe { WriteFile(f.0, Some(&report(b, display.len)), None, None) };
+                        let _ = unsafe { WriteFile(*f, Some(&report(b, display.len)), None, None) };
                     }
                 }
                 if job.quit {

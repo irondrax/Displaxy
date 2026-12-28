@@ -608,7 +608,7 @@ fn draw(a: &App, p: &Painter, rc: RECT) {
         let editing = ui.editing.as_ref().is_some_and(|(id, _)| *id == m.id);
         if !editing {
             let mut name = r.name;
-            if let Some(tag) = m.tag {
+            if let Some(tag) = m.tag() {
                 // Kein DDC/CI: Hinweis rechts neben dem Namen.
                 p.text(tag, name, fonts.small, pal.dim, true);
                 name.right -= s(58);

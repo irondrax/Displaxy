@@ -82,8 +82,6 @@ pub struct Monitor {
     pub id: String,
     pub default_name: String,
     pub internal: bool,
-    /// Hinweis im Flyout, wenn der Monitor kein DDC/CI kann („USB“, „Software“).
-    pub tag: Option<&'static str>,
     /// Steuerbar und im Flyout sichtbar.
     pub ready: bool,
     pub brightness: u32,
@@ -95,6 +93,15 @@ pub struct Monitor {
 }
 
 impl Monitor {
+    /// Hinweis im Flyout, wenn der Monitor kein DDC/CI kann.
+    pub fn tag(&self) -> Option<&'static str> {
+        match self.ctrl {
+            Ctrl::Usb(_) => Some("USB"),
+            Ctrl::Soft => Some("Software"),
+            _ => None,
+        }
+    }
+
     fn user_recent(&self) -> bool {
         self.last_user.is_some_and(|t| t.elapsed() < USER_PRIORITY)
     }
@@ -189,7 +196,8 @@ impl App {
             return None;
         }
         let default = matches!(m.ctrl, Ctrl::Usb(_));
-        Some(self.cfg.monitor(&m.id).extra_dark.unwrap_or(default))
+        let set = self.cfg.monitors.get(&m.id).and_then(|s| s.extra_dark);
+        Some(set.unwrap_or(default))
     }
 
     pub fn toggle_extra_dark(&mut self, i: usize) {
@@ -399,31 +407,26 @@ impl App {
             .iter()
             .filter(|f| !f.internal && f.ddc.is_none() && !self.cfg.monitor(&f.id).ddc_seen)
             .count();
-        let mut usb = (usb.len() == 1 && without_ddc == 1)
-            .then(|| usb.pop())
-            .flatten();
-        // Vorhandene Abdunklung weiterverwenden, damit nichts flackert.
-        let mut dims: Vec<Option<dim::Dim>> = found
-            .iter()
-            .map(|f| {
+        if usb.len() != 1 || without_ddc != 1 {
+            usb.clear();
+        }
+        let mut list = Vec::with_capacity(found.len());
+        for f in found {
+            // Vorhandene Abdunklung weiterverwenden, damit nichts flackert.
+            let dim = (!f.shared).then(|| {
                 let prev = old.iter_mut().find(|m| m.id == f.id);
                 let mut d = prev
                     .and_then(|m| m.dim.take())
                     .unwrap_or_else(|| dim::Dim::new(f.area));
                 d.set_area(f.area);
-                (!f.shared).then_some(d)
-            })
-            .collect();
-        let mut list = Vec::with_capacity(found.len());
-        for (k, f) in found.into_iter().enumerate() {
-            let dim = dims[k].take();
+                d
+            });
             if f.internal {
                 let prev = old.iter().find(|m| m.internal && m.id == f.id);
                 list.push(Monitor {
                     id: f.id,
                     default_name: f.name,
                     internal: true,
-                    tag: None,
                     ready: prev.is_some_and(|p| p.ready),
                     brightness: prev.map_or(50, |p| p.brightness),
                     contrast: None,
@@ -453,7 +456,6 @@ impl App {
                     id: f.id,
                     default_name: f.name,
                     internal: false,
-                    tag: None,
                     ready: true,
                     brightness: recent.map_or(raw_to_percent(bcur, bmax), |m| m.brightness),
                     contrast: ddc.contrast.map(|(c, m)| raw_to_percent(c, m)),
@@ -466,7 +468,7 @@ impl App {
                 if cfg.ddc_seen {
                     continue; // antwortet nur gerade nicht (z. B. nach dem Aufwachen)
                 }
-                if let Some(display) = usb.take() {
+                let (ctrl, brightness) = if let Some(display) = usb.pop() {
                     let worker = usb::UsbWorker::spawn(display);
                     let brightness = cfg.range().clamp(cfg.usb_brightness.unwrap_or(100));
                     if cfg.usb_brightness.is_some() {
@@ -477,30 +479,19 @@ impl App {
                         self.cfg.monitor_mut(&f.id).soft_brightness = None;
                         self.schedule_save();
                     }
-                    list.push(Monitor {
-                        id: f.id,
-                        default_name: f.name,
-                        internal: false,
-                        tag: Some("USB"),
-                        ready: true,
-                        brightness,
-                        contrast: None,
-                        ctrl: Ctrl::Usb(worker),
-                        dim,
-                        last_user: None,
-                    });
-                    continue;
-                }
-                let brightness = cfg.range().clamp(cfg.soft_brightness.unwrap_or(100));
+                    (Ctrl::Usb(worker), brightness)
+                } else {
+                    let brightness = cfg.range().clamp(cfg.soft_brightness.unwrap_or(100));
+                    (Ctrl::Soft, brightness)
+                };
                 list.push(Monitor {
                     id: f.id,
                     default_name: f.name,
                     internal: false,
-                    tag: Some("Software"),
                     ready: true,
                     brightness,
                     contrast: None,
-                    ctrl: Ctrl::Soft,
+                    ctrl,
                     dim,
                     last_user: None,
                 });
@@ -602,11 +593,13 @@ impl App {
             id: id.into(),
             default_name: name.into(),
             internal,
-            tag: (id == "demo-4").then_some("Software"),
             ready: true,
             brightness: b,
             contrast: c,
-            ctrl: Ctrl::Demo,
+            ctrl: match id {
+                "demo-4" => Ctrl::Soft,
+                _ => Ctrl::Demo,
+            },
             dim: None,
             last_user: None,
         };
@@ -1104,7 +1097,7 @@ mod tests {
     fn monitor_without_ddc_is_dimmed_until_ddc_answers() {
         let mut a = App::new(HWND::default(), Config::default(), None, false);
         a.on_enum(found(false), vec![]);
-        assert!(a.monitors[0].tag == Some("Software") && window(&a).is_none());
+        assert!(a.monitors[0].tag() == Some("Software") && window(&a).is_none());
         assert_eq!(a.monitors[0].brightness, 100);
 
         a.set_brightness(0, 40);
@@ -1117,7 +1110,7 @@ mod tests {
         // DDC/CI antwortet doch → echte Steuerung, Abdunklung weg.
         // USB-Steuerung gefunden → echte Beleuchtung statt Abdunklung.
         a.on_enum(found(false), vec![usb::UsbDisplay::fake()]);
-        assert_eq!(a.monitors[0].tag, Some("USB"));
+        assert_eq!(a.monitors[0].tag(), Some("USB"));
         assert!(!unsafe { IsWindow(w) }.as_bool());
         a.set_brightness(0, 70);
         a.on_enum(found(false), vec![usb::UsbDisplay::fake()]);
