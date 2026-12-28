@@ -69,7 +69,8 @@ Einstellungen liegen in `%APPDATA%\Displaxy\config.json`.
 - Für externe Monitore muss **DDC/CI** im Menü des Monitors aktiviert sein. Manche Docks/Adapter
   (v. a. USB-Grafik/DisplayLink) leiten DDC/CI nicht weiter.
 - **Elecrow 5″ „Display-C“ (DLH04950B)**: Displaxy regelt unter Windows die echte
-  Hintergrundbeleuchtung über das USB-Kabel (Zusatz „USB“ im Fenster).
+  Hintergrundbeleuchtung über das USB-Kabel (Zusatz „USB“ im Fenster). Weil sie allein nicht sehr
+  dunkel wird, kommt in der unteren Reglerhälfte eine Software-Abdunklung dazu.
 - **Andere Monitore ohne DDC/CI** (z. B. viele kleine Touch-Displays) dunkelt Displaxy unter Windows per
   Software ab; sie tragen im Fenster den Zusatz „Software“. Grenzen: Das Bild wird nur dunkler, als
   es am Gerät eingestellt ist, es spart keinen Strom, der Mauszeiger bleibt hell, und über Programmen

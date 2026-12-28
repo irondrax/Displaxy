@@ -65,6 +65,12 @@ pub fn dim_alpha(percent: u32) -> u8 {
     ((MAX - percent.min(MAX)) * DARKEST / MAX) as u8
 }
 
+/// Zusätzliche Software-Abdunklung (in Prozent Helligkeit) zu einer Beleuchtung, die selbst
+/// nicht dunkel genug wird: obere Reglerhälfte keine, darunter gleichmäßig zunehmend.
+pub fn assist_dim(percent: u32) -> u32 {
+    (percent * 2).min(MAX)
+}
+
 pub fn raw_to_percent(raw: u32, raw_max: u32) -> u32 {
     if raw_max == 0 {
         return 0;
@@ -183,6 +189,14 @@ mod tests {
         assert_eq!(dim_alpha(200), 0);
         assert_eq!(dim_alpha(50), 108);
         assert_eq!(dim_alpha(0), 217);
+    }
+
+    #[test]
+    fn assist_dim_only_in_lower_half() {
+        assert_eq!(assist_dim(100), 100);
+        assert_eq!(assist_dim(50), 100);
+        assert_eq!(assist_dim(25), 50);
+        assert_eq!(assist_dim(0), 0);
     }
 
     #[test]

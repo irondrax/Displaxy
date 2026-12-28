@@ -12,7 +12,7 @@ mod wmi;
 mod worker;
 
 use crate::config::Config;
-use crate::logic::{propagate, raw_to_percent, EchoFilter, Member, Range, Retry};
+use crate::logic::{assist_dim, propagate, raw_to_percent, EchoFilter, Member, Range, Retry};
 use monitors::Found;
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -70,8 +70,8 @@ pub fn hinstance() -> HINSTANCE {
 pub enum Ctrl {
     Ddc(worker::DdcWorker),
     Wmi,
-    /// Kein DDC/CI, aber Beleuchtung über USB steuerbar.
-    Usb(usb::UsbWorker),
+    /// Kein DDC/CI, aber Beleuchtung über USB steuerbar; unten hilft die Abdunklung nach.
+    Usb(usb::UsbWorker, dim::Dim),
     /// Kein DDC/CI: Bild per Software abdunkeln.
     Soft(dim::Dim),
     /// Vorschau-Modus (`--demo`): keine Hardware.
@@ -211,8 +211,9 @@ impl App {
     fn send(&mut self, i: usize, v: u32) {
         match &mut self.monitors[i].ctrl {
             Ctrl::Ddc(w) => w.set_brightness(v),
-            Ctrl::Usb(w) => {
+            Ctrl::Usb(w, d) => {
                 w.set_brightness(v);
+                d.set_brightness(assist_dim(v));
                 let id = self.monitors[i].id.clone();
                 self.cfg.monitor_mut(&id).usb_brightness = Some(v);
                 self.schedule_save();
@@ -349,7 +350,7 @@ impl App {
                         w.request_read();
                     }
                 }
-                Ctrl::Usb(_) | Ctrl::Soft(_) | Ctrl::Demo => {}
+                Ctrl::Usb(..) | Ctrl::Soft(_) | Ctrl::Demo => {}
             }
         }
     }
@@ -414,6 +415,13 @@ impl App {
                 if cfg.ddc_seen {
                     continue; // antwortet nur gerade nicht (z. B. nach dem Aufwachen)
                 }
+                // Vorhandenes Fenster weiterverwenden, damit nichts flackert.
+                let prev = old.iter().position(|m| m.id == f.id);
+                let mut dim = match prev.map(|k| old.remove(k).ctrl) {
+                    Some(Ctrl::Soft(d) | Ctrl::Usb(_, d)) => d,
+                    _ => dim::Dim::new(f.area),
+                };
+                dim.set_area(f.area);
                 if let Some(display) = usb.take() {
                     let worker = usb::UsbWorker::spawn(display);
                     let brightness = cfg.range().clamp(cfg.usb_brightness.unwrap_or(100));
@@ -421,6 +429,7 @@ impl App {
                         // Das Display vergisst den Wert evtl. beim Ausschalten.
                         worker.set_brightness(brightness);
                     }
+                    dim.set_brightness(assist_dim(brightness));
                     if cfg.soft_brightness.is_some() {
                         self.cfg.monitor_mut(&f.id).soft_brightness = None;
                         self.schedule_save();
@@ -433,19 +442,12 @@ impl App {
                         ready: true,
                         brightness,
                         contrast: None,
-                        ctrl: Ctrl::Usb(worker),
+                        ctrl: Ctrl::Usb(worker, dim),
                         last_user: None,
                     });
                     continue;
                 }
-                // Vorhandenes Fenster weiterverwenden, damit nichts flackert.
-                let prev = old.iter().position(|m| m.id == f.id);
-                let mut dim = match prev.map(|k| old.remove(k).ctrl) {
-                    Some(Ctrl::Soft(d)) => d,
-                    _ => dim::Dim::new(f.area),
-                };
                 let brightness = cfg.range().clamp(cfg.soft_brightness.unwrap_or(100));
-                dim.set_area(f.area);
                 dim.set_brightness(brightness);
                 list.push(Monitor {
                     id: f.id,
@@ -1049,7 +1051,7 @@ mod tests {
 
     fn window(a: &App) -> Option<HWND> {
         match &a.monitors[0].ctrl {
-            Ctrl::Soft(d) => d.window(),
+            Ctrl::Soft(d) | Ctrl::Usb(_, d) => d.window(),
             _ => panic!("kein Software-Monitor"),
         }
     }
@@ -1075,7 +1077,13 @@ mod tests {
         assert!(!unsafe { IsWindow(w) }.as_bool());
         a.set_brightness(0, 70);
         a.on_enum(found(false), vec![usb::UsbDisplay::fake()]);
-        assert_eq!(a.monitors[0].brightness, 70);
+        assert_eq!((a.monitors[0].brightness, window(&a)), (70, None));
+        // Untere Reglerhälfte: Abdunklung kommt dazu und übersteht eine neue Suche.
+        a.set_brightness(0, 20);
+        let w = window(&a);
+        assert!(w.is_some());
+        a.on_enum(found(false), vec![usb::UsbDisplay::fake()]);
+        assert_eq!((a.monitors[0].brightness, window(&a)), (20, w));
         // USB-Kabel ab: Software-Regler beginnt wieder bei 100 %, nichts wird doppelt dunkel.
         a.on_enum(found(false), vec![]);
         assert_eq!((a.monitors[0].brightness, window(&a)), (100, None));
