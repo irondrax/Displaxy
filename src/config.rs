@@ -18,6 +18,9 @@ pub struct MonitorSettings {
     /// Zuletzt eingestellter Wert der Software-Abdunklung (nur Windows).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub soft_brightness: Option<u32>,
+    /// Zuletzt per USB eingestellter Wert (nicht auslesbar, nur Windows).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub usb_brightness: Option<u32>,
     /// Hat schon einmal auf DDC/CI geantwortet → nie per Software abdunkeln (nur Windows).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub ddc_seen: bool,
@@ -31,6 +34,7 @@ impl Default for MonitorSettings {
             range_max: MAX,
             linked: false,
             soft_brightness: None,
+            usb_brightness: None,
             ddc_seen: false,
         }
     }
@@ -125,6 +129,7 @@ impl Config {
             let r = m.range();
             m.set_range(r);
             m.soft_brightness = m.soft_brightness.map(|b| b.min(MAX));
+            m.usb_brightness = m.usb_brightness.map(|b| b.min(MAX));
             if m.name.as_deref().is_some_and(|n| n.trim().is_empty()) {
                 m.name = None;
             }

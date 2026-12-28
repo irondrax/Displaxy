@@ -6,6 +6,7 @@ mod flyout;
 mod gfx;
 mod monitors;
 mod tray;
+mod usb;
 mod util;
 mod wmi;
 mod worker;
@@ -69,6 +70,8 @@ pub fn hinstance() -> HINSTANCE {
 pub enum Ctrl {
     Ddc(worker::DdcWorker),
     Wmi,
+    /// Kein DDC/CI, aber Beleuchtung über USB steuerbar.
+    Usb(usb::UsbWorker),
     /// Kein DDC/CI: Bild per Software abdunkeln.
     Soft(dim::Dim),
     /// Vorschau-Modus (`--demo`): keine Hardware.
@@ -79,8 +82,8 @@ pub struct Monitor {
     pub id: String,
     pub default_name: String,
     pub internal: bool,
-    /// Wird per Software abgedunkelt (kein DDC/CI).
-    pub software: bool,
+    /// Hinweis im Flyout, wenn der Monitor kein DDC/CI kann („USB“, „Software“).
+    pub tag: Option<&'static str>,
     /// Steuerbar und im Flyout sichtbar.
     pub ready: bool,
     pub brightness: u32,
@@ -208,6 +211,12 @@ impl App {
     fn send(&mut self, i: usize, v: u32) {
         match &mut self.monitors[i].ctrl {
             Ctrl::Ddc(w) => w.set_brightness(v),
+            Ctrl::Usb(w) => {
+                w.set_brightness(v);
+                let id = self.monitors[i].id.clone();
+                self.cfg.monitor_mut(&id).usb_brightness = Some(v);
+                self.schedule_save();
+            }
             Ctrl::Soft(d) => {
                 d.set_brightness(v);
                 let id = self.monitors[i].id.clone();
@@ -340,14 +349,22 @@ impl App {
                         w.request_read();
                     }
                 }
-                Ctrl::Soft(_) | Ctrl::Demo => {}
+                Ctrl::Usb(_) | Ctrl::Soft(_) | Ctrl::Demo => {}
             }
         }
     }
 
-    fn on_enum(&mut self, found: Vec<Found>) {
+    fn on_enum(&mut self, found: Vec<Found>, mut usb: Vec<usb::UsbDisplay>) {
         let notify = self.notify();
         let mut old = std::mem::take(&mut self.monitors);
+        // Welcher Bildschirm zum USB-Gerät gehört, ist nur bei je genau einem Kandidaten klar.
+        let without_ddc = found
+            .iter()
+            .filter(|f| !f.internal && f.ddc.is_none() && !self.cfg.monitor(&f.id).ddc_seen)
+            .count();
+        let mut usb = (usb.len() == 1 && without_ddc == 1)
+            .then(|| usb.pop())
+            .flatten();
         let mut list = Vec::with_capacity(found.len());
         for f in found {
             if f.internal {
@@ -356,7 +373,7 @@ impl App {
                     id: f.id,
                     default_name: f.name,
                     internal: true,
-                    software: false,
+                    tag: None,
                     ready: prev.is_some_and(|p| p.ready),
                     brightness: prev.map_or(50, |p| p.brightness),
                     contrast: None,
@@ -385,7 +402,7 @@ impl App {
                     id: f.id,
                     default_name: f.name,
                     internal: false,
-                    software: false,
+                    tag: None,
                     ready: true,
                     brightness: recent.map_or(raw_to_percent(bcur, bmax), |m| m.brightness),
                     contrast: ddc.contrast.map(|(c, m)| raw_to_percent(c, m)),
@@ -396,6 +413,30 @@ impl App {
                 let cfg = self.cfg.monitor(&f.id);
                 if cfg.ddc_seen {
                     continue; // antwortet nur gerade nicht (z. B. nach dem Aufwachen)
+                }
+                if let Some(display) = usb.take() {
+                    let worker = usb::UsbWorker::spawn(display);
+                    let brightness = cfg.range().clamp(cfg.usb_brightness.unwrap_or(100));
+                    if cfg.usb_brightness.is_some() {
+                        // Das Display vergisst den Wert evtl. beim Ausschalten.
+                        worker.set_brightness(brightness);
+                    }
+                    if cfg.soft_brightness.is_some() {
+                        self.cfg.monitor_mut(&f.id).soft_brightness = None;
+                        self.schedule_save();
+                    }
+                    list.push(Monitor {
+                        id: f.id,
+                        default_name: f.name,
+                        internal: false,
+                        tag: Some("USB"),
+                        ready: true,
+                        brightness,
+                        contrast: None,
+                        ctrl: Ctrl::Usb(worker),
+                        last_user: None,
+                    });
+                    continue;
                 }
                 // Vorhandenes Fenster weiterverwenden, damit nichts flackert.
                 let prev = old.iter().position(|m| m.id == f.id);
@@ -410,7 +451,7 @@ impl App {
                     id: f.id,
                     default_name: f.name,
                     internal: false,
-                    software: true,
+                    tag: Some("Software"),
                     ready: true,
                     brightness,
                     contrast: None,
@@ -514,7 +555,7 @@ impl App {
             id: id.into(),
             default_name: name.into(),
             internal,
-            software: id == "demo-4",
+            tag: (id == "demo-4").then_some("Software"),
             ready: true,
             brightness: b,
             contrast: c,
@@ -557,6 +598,9 @@ fn is_dragging() -> bool {
     with_app(|a| a.ui.is_dragging()) == Some(true)
 }
 
+/// Gefundene Bildschirme, „einer antwortet nicht“, USB-steuerbare Displays.
+type EnumResult = (Vec<Found>, bool, Vec<usb::UsbDisplay>);
+
 fn start_enumeration() {
     if with_app(|a| a.demo) != Some(false) {
         return;
@@ -571,7 +615,8 @@ fn start_enumeration() {
         .name("enum".into())
         .stack_size(256 * 1024)
         .spawn(move || {
-            let result = monitors::enumerate();
+            let (found, silent) = monitors::enumerate();
+            let result = (found, silent, usb::find());
             notify.post_box(WM_APP_ENUM_DONE, gen as usize, Box::new(result));
         });
 }
@@ -711,7 +756,7 @@ extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                 return LRESULT(0);
             }
             WM_APP_ENUM_DONE => {
-                let (found, silent) = *take_box::<(Vec<Found>, bool)>(lp);
+                let (found, silent, usb) = *take_box::<EnumResult>(lp);
                 let gen = wp.0 as u64;
                 if with_app(|a| gen == a.enum_gen) != Some(true) {
                     return LRESULT(0);
@@ -722,7 +767,7 @@ extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                     return LRESULT(0);
                 }
                 let delay = with_app(|a| {
-                    a.on_enum(found);
+                    a.on_enum(found, usb);
                     silent.then(|| a.retry.next_delay()).flatten()
                 })
                 .flatten();
@@ -749,7 +794,9 @@ extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                 schedule_enumeration(hwnd, 1500);
             }
             WM_DEVICECHANGE => {
-                if matches!(wp.0 as u32, DBT_DEVICEARRIVAL | DBT_DEVICEREMOVECOMPLETE) {
+                if matches!(wp.0 as u32, DBT_DEVICEARRIVAL | DBT_DEVICEREMOVECOMPLETE)
+                    && is_display_device(lp)
+                {
                     schedule_enumeration(hwnd, 1500);
                 }
             }
@@ -828,11 +875,33 @@ fn enable_dark_menus() {
     }
 }
 
+/// Betrifft die Geräte-Nachricht einen Bildschirm? Andere HID-Geräte (Maus …) sind egal.
+unsafe fn is_display_device(lp: LPARAM) -> bool {
+    let Some(hdr) = (lp.0 as *const DEV_BROADCAST_HDR).as_ref() else {
+        return false;
+    };
+    if hdr.dbch_devicetype != DBT_DEVTYP_DEVICEINTERFACE {
+        return false;
+    }
+    let dev = lp.0 as *const DEV_BROADCAST_DEVICEINTERFACE_W;
+    if (*dev).dbcc_classguid != usb::hid_guid() {
+        return true;
+    }
+    let name = PCWSTR(std::ptr::addr_of!((*dev).dbcc_name).cast());
+    name.to_string().is_ok_and(|n| usb::is_supported(&n))
+}
+
 fn register_device_notifications(hwnd: HWND) {
+    for guid in [GUID_DEVINTERFACE_MONITOR, usb::hid_guid()] {
+        register_device_class(hwnd, guid);
+    }
+}
+
+fn register_device_class(hwnd: HWND, guid: windows::core::GUID) {
     let filter = DEV_BROADCAST_DEVICEINTERFACE_W {
         dbcc_size: std::mem::size_of::<DEV_BROADCAST_DEVICEINTERFACE_W>() as u32,
         dbcc_devicetype: DBT_DEVTYP_DEVICEINTERFACE.0,
-        dbcc_classguid: GUID_DEVINTERFACE_MONITOR,
+        dbcc_classguid: guid,
         ..Default::default()
     };
     unsafe {
@@ -988,23 +1057,32 @@ mod tests {
     #[test]
     fn monitor_without_ddc_is_dimmed_until_ddc_answers() {
         let mut a = App::new(HWND::default(), Config::default(), None, false);
-        a.on_enum(found(false));
-        assert!(a.monitors[0].software && window(&a).is_none());
+        a.on_enum(found(false), vec![]);
+        assert!(a.monitors[0].tag == Some("Software") && window(&a).is_none());
         assert_eq!(a.monitors[0].brightness, 100);
 
         a.set_brightness(0, 40);
         let w = window(&a);
         assert!(w.is_some());
         // Erneute Suche: gleicher Wert, gleiches Fenster.
-        a.on_enum(found(false));
+        a.on_enum(found(false), vec![]);
         assert_eq!((a.monitors[0].brightness, window(&a)), (40, w));
 
         // DDC/CI antwortet doch → echte Steuerung, Abdunklung weg.
-        a.on_enum(found(true));
-        assert!(matches!(a.monitors[0].ctrl, Ctrl::Ddc(_)));
+        // USB-Steuerung gefunden → echte Beleuchtung statt Abdunklung.
+        a.on_enum(found(false), vec![usb::UsbDisplay::fake()]);
+        assert_eq!(a.monitors[0].tag, Some("USB"));
         assert!(!unsafe { IsWindow(w) }.as_bool());
+        a.set_brightness(0, 70);
+        a.on_enum(found(false), vec![usb::UsbDisplay::fake()]);
+        assert_eq!(a.monitors[0].brightness, 70);
+        // USB-Kabel ab: Software-Regler beginnt wieder bei 100 %, nichts wird doppelt dunkel.
+        a.on_enum(found(false), vec![]);
+        assert_eq!((a.monitors[0].brightness, window(&a)), (100, None));
+        a.on_enum(found(true), vec![]);
+        assert!(matches!(a.monitors[0].ctrl, Ctrl::Ddc(_)));
         // Danach nur kurz stumm → nicht per Software abdunkeln.
-        a.on_enum(found(false));
+        a.on_enum(found(false), vec![]);
         assert!(a.monitors.is_empty());
     }
 }
